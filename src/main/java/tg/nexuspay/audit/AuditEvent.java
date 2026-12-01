@@ -12,6 +12,17 @@ import java.util.UUID;
 
 /**
  * Trace d'audit : on ajoute, on ne modifie ni ne supprime jamais.
+ * <p>
+ * <b>Volontairement sans {@code equals}/{@code hashCode}</b> : on garde l'égalité par identité héritée
+ * d'{@code Object}. Contrairement à {@code Payment}, l'id est {@code @GeneratedValue}, donc
+ * {@code null} jusqu'à l'insertion. Un {@code equals} fondé sur l'id rendrait égales toutes les
+ * traces non encore persistées, et un {@code hashCode} fondé sur l'id changerait au moment de
+ * l'insertion, ce qui casse tout {@code HashSet} où la trace aurait été rangée avant.
+ * <p>
+ * Il existe des contournements (comparer l'id seulement s'il est non nul, et renvoyer un
+ * {@code hashCode} constant par classe), mais ils ne servent à rien ici : une trace n'est jamais
+ * comparée, ni rangée dans un ensemble, ni rechargée pour être fusionnée. Écrire du code pour un
+ * besoin qui n'existe pas, c'est ajouter un endroit où se tromper.
  */
 @Entity
 @Table(name = "audit_events")

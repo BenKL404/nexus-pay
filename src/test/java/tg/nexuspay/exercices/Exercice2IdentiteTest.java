@@ -9,16 +9,16 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import tg.nexuspay.idempotency.IdempotencyRecord;
 import tg.nexuspay.payment.Payment;
 import tg.nexuspay.payment.PaymentStatus;
 import tg.nexuspay.provider.ProviderCode;
 
 /**
- * EXERCICE 2 — {@code equals} / {@code hashCode} sur une entité JPA.
- * Suppose l'exercice 1 terminé (la fabrique prend une {@link Clock}).
+ * Chantier 2 — {@code equals} / {@code hashCode} sur une entité JPA.
  * <p>
- * Aujourd'hui {@link Payment} n'en a aucun des deux : deux objets représentant la même ligne en base
- * sont considérés différents. Tant qu'on ne met jamais de paiement dans un {@code HashSet} ou un
+ * Avant ce chantier, {@link Payment} n'avait aucun des deux : deux objets représentant la même ligne
+ * en base étaient considérés différents. Tant qu'on ne met jamais de paiement dans un {@code HashSet} ou un
  * {@code HashMap}, ça ne se voit pas — puis ça se voit très mal.
  * <p>
  * La difficulté n'est pas d'écrire les deux méthodes : c'est de choisir <em>sur quoi</em> les baser.
@@ -28,8 +28,17 @@ import tg.nexuspay.provider.ProviderCode;
  *   <li>l'identifiant métier ({@code merchantReference}) ;</li>
  *   <li>l'identifiant technique ({@code id}).</li>
  * </ol>
- * Les tests ci-dessous éliminent les mauvaises réponses. Fais-les passer, puis sache dire pourquoi
- * les deux autres échouent.
+ * Les tests ci-dessous éliminent les mauvaises réponses. Résultat vérifié en substituant chaque
+ * candidat à la bonne version :
+ * <ul>
+ *   <li>tous les champs : échoue à {@code leHashCodeNeBougePasQuandLEtatChange},
+ *       {@code onRetrouveLePaiementDansUnHashSetApresChangementDEtat} et
+ *       {@code unProxyHibernateResteEgalALEntite} ;</li>
+ *   <li>{@code merchantReference} : échoue à
+ *       {@code deuxPaiementsDistinctsNeSontPasEgauxMemeAvecLesMemesDonnees} ;</li>
+ *   <li>id comparé avec {@code getClass()} au lieu d'{@code instanceof} : échoue à
+ *       {@code unProxyHibernateResteEgalALEntite}.</li>
+ * </ul>
  */
 class Exercice2IdentiteTest {
 
@@ -110,13 +119,16 @@ class Exercice2IdentiteTest {
     /**
      * Hibernate ne te rend pas toujours un {@code Payment} : avec le chargement paresseux, il rend
      * un proxy, c'est-à-dire une <em>sous-classe</em> générée. Un {@code equals} écrit avec
-     * {@code getClass() != o.getClass()} casse la symétrie dans ce cas.
+     * {@code getClass() != o.getClass()} rend une entité et son proxy inégaux.
      * <p>
-     * TODO B1 : écris {@code equals} avec {@code instanceof} (motif de Java 16+) plutôt qu'avec
-     *           une comparaison de {@code getClass()}, et explique-moi la différence.
-     * TODO B2 : {@code AuditEvent} a un id {@code @GeneratedValue}, donc {@code null} avant insertion.
-     *           Est-ce que ta solution marche pour lui ? Sinon, que faut-il faire — et faut-il
-     *           seulement lui donner un {@code equals} ?
+     * Réponse B1 : {@code o instanceof Payment other} accepte les sous-classes, donc les proxies.
+     * C'est sûr ici parce qu'aucune sous-classe « métier » de {@code Payment} n'existe : la seule
+     * sous-classe possible est le proxy, qui représente la même ligne. Sur une hiérarchie où des
+     * sous-classes ajoutent un état significatif, {@code instanceof} casserait la symétrie à son tour.
+     * <p>
+     * Réponse B2 : non, la solution ne vaut pas pour {@code AuditEvent} (id généré, {@code null} avant
+     * insertion). On a choisi de ne pas lui donner d'{@code equals} du tout ; la justification est
+     * dans la Javadoc de la classe.
      */
     @Test
     void unProxyHibernateResteEgalALEntite() throws Exception {
@@ -131,5 +143,25 @@ class Exercice2IdentiteTest {
 
         assertThat(p).isEqualTo(proxy);
         assertThat(proxy).isEqualTo(p);
+    }
+
+    // --- IdempotencyRecord : même règle, avec une clé naturelle -------------------------------
+
+    @Test
+    void deuxEnregistrementsDeLaMemeCleSontEgaux() {
+        UUID paiement = UUID.randomUUID();
+        IdempotencyRecord a = new IdempotencyRecord("cle-1", "hash", paiement, HORLOGE);
+        IdempotencyRecord b = new IdempotencyRecord("cle-1", "hash", paiement, HORLOGE);
+
+        assertThat(a).isEqualTo(b);
+        assertThat(a.hashCode()).isEqualTo(b.hashCode());
+    }
+
+    @Test
+    void deuxClesDifferentesNeSontPasEgales() {
+        UUID paiement = UUID.randomUUID();
+
+        assertThat(new IdempotencyRecord("cle-1", "hash", paiement, HORLOGE))
+                .isNotEqualTo(new IdempotencyRecord("cle-2", "hash", paiement, HORLOGE));
     }
 }

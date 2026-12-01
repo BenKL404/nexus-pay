@@ -132,6 +132,12 @@ n'appelle `Instant.now()`, toutes reçoivent une `Clock` en paramètre, fournie 
 [TimeConfiguration](src/main/java/tg/nexuspay/common/TimeConfiguration.java) (`Clock.systemUTC()`).
 Tout nouveau code horodatant doit suivre cette règle.
 
+Le chantier 2 (identité des entités) a été implémenté par Claude le 2026-12-01, également sur
+demande. `Payment` et `IdempotencyRecord` ont un `equals`/`hashCode` fondé **uniquement** sur leur clé
+attribuée à la construction, écrit avec `instanceof` et des getters (jamais `getClass()` ni l'accès
+direct au champ de l'autre objet, à cause des proxies Hibernate). `AuditEvent`, dont l'id est
+`@GeneratedValue`, n'en a **volontairement** pas : ne pas lui en ajouter sans relire sa Javadoc.
+
 ## Montants
 
 Les montants sont des `long` en francs CFA (XOF), devise sans centimes. Ne jamais introduire de

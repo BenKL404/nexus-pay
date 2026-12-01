@@ -9,6 +9,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.provider.ProviderCode;
@@ -104,6 +105,47 @@ public class Payment {
         }
         this.status = newStatus;
         this.updatedAt = clock.instant();
+    }
+
+    /**
+     * Deux {@code Payment} sont égaux s'ils représentent la même ligne en base, c'est-à-dire le même id.
+     * <p>
+     * Pourquoi l'id seul, et pas les autres champs :
+     * <ul>
+     *   <li><b>Pas tous les champs</b> (la version que génère un IDE) : {@code status} et
+     *       {@code updatedAt} changent au fil du cycle de vie. Le {@code hashCode} changerait avec eux,
+     *       et un paiement rangé dans un {@code HashSet} deviendrait introuvable après un webhook.</li>
+     *   <li><b>Pas {@code merchantReference}</b> : rien n'empêche un marchand de réutiliser une
+     *       référence pour deux paiements distincts (une commande relancée après échec). Ce n'est pas
+     *       une identité.</li>
+     *   <li><b>L'id</b> : un UUID attribué dans {@link #create}, avant toute persistance, et qui ne
+     *       change plus jamais. Il est donc valable dès la naissance de l'objet.</li>
+     * </ul>
+     * <p>
+     * {@code instanceof} plutôt que {@code getClass() != o.getClass()} : avec le chargement paresseux,
+     * Hibernate renvoie un proxy, sous-classe générée de {@code Payment}. Avec {@code getClass()}, une
+     * entité et son proxy ne seraient jamais égaux.
+     * <p>
+     * {@code other.getId()} et non {@code other.id} : les champs d'un proxy Hibernate non initialisé
+     * sont vides ; seul l'appel de méthode est intercepté et renvoie la bonne valeur.
+     */
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof Payment other)) {
+            return false;
+        }
+        return getId() != null && getId().equals(other.getId());
+    }
+
+    /**
+     * Fondé sur l'id seul, comme {@link #equals}, et donc stable quand le statut change.
+     */
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(getId());
     }
 
     public UUID getId() { return id; }

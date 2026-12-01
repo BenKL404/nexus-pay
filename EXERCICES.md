@@ -20,7 +20,7 @@ Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assert
 | # | Chantier | Notions | Lien avec la feuille de route |
 |---|---|---|---|
 | 1 | ~~Horloge injectable~~ **fait** | `java.time`, `Clock`, classe abstraite, fabrique statique, immuabilité | prérequis de « expiration des paiements PENDING » |
-| 2 | Identité des entités | contrat `equals`/`hashCode`, `instanceof` à motif, proxies Hibernate | — |
+| 2 | ~~Identité des entités~~ **fait** | contrat `equals`/`hashCode`, `instanceof` à motif, proxies Hibernate | — |
 | 3 | Erreurs typées | `sealed interface`, `switch` à motifs, exhaustivité à la compilation | — |
 | 4 | Prouver l'idempotence | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
 | 5 | Outbox + reprise | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
@@ -77,7 +77,11 @@ pourquoi) ; quel bean tu as déclaré et dans quelle zone.
 
 ---
 
-## Exercice 2 — `equals` et `hashCode` sur une entité JPA
+## Exercice 2 — `equals` et `hashCode` sur une entité JPA — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur. `Payment` et `IdempotencyRecord` comparent
+> sur leur clé (id / clé d'idempotence) avec `instanceof` ; `AuditEvent` garde volontairement
+> l'égalité par identité — la justification est dans sa Javadoc.
 
 **Le problème.** Aucune des trois entités n'a `equals`/`hashCode`. Deux instances de la même ligne en
 base sont donc considérées comme deux paiements différents.
