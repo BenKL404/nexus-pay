@@ -43,6 +43,8 @@ curl -X POST http://localhost:8080/api/v1/payments \
 
 `201 Created` avec le paiement en `PENDING`. La même requête rejouée renvoie `200` et l'en-tête `Idempotent-Replayed: true`.
 
+Le numéro doit appartenir au réseau de l'opérateur choisi : préfixes 70 à 73 et 90 à 93 pour `TMONEY` (Yas Togo), 78, 79 et 96 à 99 pour `FLOOZ` (Moov Africa Togo). Sinon : `400 VALIDATION_ERROR`, avec un message qui nomme le champ en faute.
+
 L'opérateur est contacté **après** la réponse, en arrière-plan : `providerReference` vaut `null` dans la réponse `201`, puis est renseignée en général dans la seconde. Consulter le paiement (`GET`) pour la lire. Si l'opérateur reste injoignable après 5 tentatives, le paiement passe en `FAILED`.
 
 ### Consulter un paiement et son audit

@@ -27,9 +27,9 @@ class PaymentTest {
 
     @Test
     void montantNulOuNegatifRefuse() {
-        assertThatThrownBy(() -> Payment.create(0, ProviderCode.FLOOZ, "+22890123456", "CMD-1", HORLOGE))
+        assertThatThrownBy(() -> Payment.create(0, ProviderCode.FLOOZ, "+22896123456", "CMD-1", HORLOGE))
                 .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> Payment.create(-100, ProviderCode.FLOOZ, "+22890123456", "CMD-1", HORLOGE))
+        assertThatThrownBy(() -> Payment.create(-100, ProviderCode.FLOOZ, "+22896123456", "CMD-1", HORLOGE))
                 .isInstanceOf(BusinessException.class);
     }
 

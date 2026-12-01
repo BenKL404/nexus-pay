@@ -141,6 +141,23 @@ découplées des noms de records : renommer un record ne doit pas changer l'API 
 `NotFoundException` et `InvalidSignatureException` restent des exceptions distinctes, hors de la
 hiérarchie scellée.
 
+**Erreurs de validation du corps.** Parce que `PaymentController.create` porte des contraintes sur un
+paramètre simple (l'en-tête `Idempotency-Key`), Spring 6.1+ valide toute la méthode d'un bloc et lève
+`HandlerMethodValidationException`, **pas** `MethodArgumentNotValidException` — même pour les erreurs du
+corps `@Valid`. C'est donc `ApiExceptionHandler.invalidMethodArguments` qui produit les messages
+(`payerPhone doit être au format +228XXXXXXXX`). Jusqu'au chantier 7, ce gestionnaire répondait
+« Paramètre invalide. » pour toute erreur de corps ; le gestionnaire de `MethodArgumentNotValidException`
+n'était jamais appelé. Un test d'erreur de validation doit vérifier `$.detail`, pas seulement le 400.
+
+**Numéro et opérateur.** `@PhoneMatchesProvider` (contrainte de classe sur `CreatePaymentRequest`)
+refuse un numéro hors du réseau de l'opérateur. Les préfixes vivent dans l'enum `ProviderCode` (source :
+Wikipédia / Agence Ecofin, fournie par l'utilisateur le 2026-12-01). Le validateur ne signale que cette
+faute : format et opérateur absent restent l'affaire de `@Pattern` et `@NotNull`. La règle est sûre
+parce qu'il **n'y a pas de portabilité des numéros au Togo** (changer d'opérateur, c'est changer de
+numéro ; précisé par l'utilisateur le 2026-12-01). Si cela changeait, retirer l'annotation du record
+suffirait à désactiver la règle. Les données de
+test doivent rester cohérentes : un numéro en 90 avec `TMONEY`, en 96 avec `FLOOZ`.
+
 ### Appels HTTP aux opérateurs
 
 Chaque opérateur a un mode (`nexuspay.operators.<op>.mode`) : `mock` (défaut, `Mock*Provider`) ou `http`
@@ -177,9 +194,10 @@ Les tests utilisent [FauxOperateur](src/test/java/tg/nexuspay/exercices/FauxOper
 1. Ajouter la valeur dans l'enum `ProviderCode`.
 2. Créer un `@Component` qui implémente `PaymentProvider` — `ProviderRegistry` le découvre tout seul via
    l'injection de `List<PaymentProvider>` et l'indexe par `code()`.
-3. Ajouter le secret dans `WebhookProperties.secretFor` (le `switch` est exhaustif sur l'enum : l'oubli est
+3. Donner ses préfixes mobiles à la constante d'enum (le constructeur les exige).
+4. Ajouter le secret dans `WebhookProperties.secretFor` (le `switch` est exhaustif sur l'enum : l'oubli est
    une erreur de compilation) et la clé correspondante dans `application.yml` + `src/test/resources/application.yml`.
-4. Ajouter le champ dans `OperatorProperties` (son `switch` `of()` est aussi exhaustif), la condition
+5. Ajouter le champ dans `OperatorProperties` (son `switch` `of()` est aussi exhaustif), la condition
    `@ConditionalOnProperty` sur le simulateur, et une méthode `@Bean` dans `OperatorsConfiguration`.
 
 Les implémentations actuelles (`MockTMoneyProvider`, `MockFloozProvider`) sont des simulateurs : elles
@@ -250,9 +268,33 @@ dispatcher. Voir « Outbox » dans les invariants. Migration `V2__outbox.sql`.
 Le chantier 6 (client HTTP) a été implémenté par Claude le 2026-12-01 sur demande. Les opérateurs restent
 en mode `mock` par défaut ; voir « Appels HTTP aux opérateurs ».
 
+Le chantier 7 (données personnelles) a été implémenté par Claude le 2026-12-01 sur demande ; voir
+« Données personnelles ». Puis, une fois les préfixes opérateurs fournis par l'utilisateur, la
+contrainte `@PhoneMatchesProvider` (voir « Erreurs HTTP »), qui a révélé et fait corriger le bug des
+messages « Paramètre invalide. ». `ServiceLoader`, prévu au plan, n'a **pas** été utilisé faute de
+besoin réel.
+
 **Méthode de vérification utilisée sur tous les chantiers** : saboter le mécanisme protégé et constater
 qu'un test échoue. Piège rencontré : un sabotage qui **ne compile pas** ne fait échouer aucun test et
 ressemble à un sabotage non détecté. Toujours afficher les erreurs de compilation lors d'un sabotage.
+
+## Données personnelles
+
+Le numéro du payeur ne doit jamais apparaître en clair dans un journal. Deux protections :
+
+- les messages d'erreur des appels opérateur ne recopient pas le corps de la réponse (voir « Appels HTTP
+  aux opérateurs ») ;
+- dans un **record**, un composant sensible porte [`@Pii`](src/main/java/tg/nexuspay/common/Pii.java) et le
+  record redéfinit `toString()` en `return PiiMasking.toString(this);` — le `toString()` généré par Java
+  ignore les annotations et afficherait la valeur. `PiiMasking` lit `@Pii` par réflexion (cache par classe
+  via `ClassValue`) et ne garde que les 2 derniers caractères.
+
+[Exercice7PiiTest](src/test/java/tg/nexuspay/exercices/Exercice7PiiTest.java) parcourt tous les records de
+production : un composant dont le nom contient `phone`, `telephone`, `msisdn` ou `email` sans `@Pii` fait
+échouer le build, de même qu'un record `@Pii` dont le `toString()` affiche la valeur (vérifié en
+construisant le record par réflexion). Limite : seuls les **records** sont couverts. L'entité `Payment` a un
+champ `payerPhone` mais garde le `toString()` d'`Object`, qui n'affiche aucun champ ; lui en ajouter un
+exigerait de masquer ce champ à la main.
 
 ## Montants
 

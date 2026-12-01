@@ -39,7 +39,7 @@ class Exercice5PlanificationTest {
     @Test
     void laTacheDeFondInitieLePaiementSansIntervention() throws Exception {
         UUID id = paymentService.create(UUID.randomUUID().toString(), new CreatePaymentRequest(
-                5000L, ProviderCode.FLOOZ, "+22890123456", "PLANIF-" + UUID.randomUUID()))
+                5000L, ProviderCode.FLOOZ, "+22896123456", "PLANIF-" + UUID.randomUUID()))
                 .payment().getId();
 
         // Attente active bornée : un test asynchrone ne doit jamais attendre indéfiniment.

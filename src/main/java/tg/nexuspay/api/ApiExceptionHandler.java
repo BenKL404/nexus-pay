@@ -1,6 +1,8 @@
 package tg.nexuspay.api;
 
 import jakarta.validation.ConstraintViolationException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -9,7 +11,10 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.validation.method.ParameterErrors;
+import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessError.IdempotencyKeyReused;
@@ -78,8 +83,46 @@ public class ApiExceptionHandler {
         return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", detail);
     }
 
-    @ExceptionHandler({HandlerMethodValidationException.class, ConstraintViolationException.class})
-    public ProblemDetail invalidParameter(Exception e) {
+    /**
+     * Erreurs de validation d'une méthode de contrôleur.
+     * <p>
+     * <b>C'est le cas normal pour {@code POST /payments}</b>, pas une exception : dès qu'un paramètre
+     * porte une contrainte (ici {@code @NotBlank @Size} sur l'en-tête {@code Idempotency-Key}), Spring
+     * 6.1+ valide toute la méthode d'un bloc, corps {@code @Valid} compris, et lève cette exception au lieu
+     * de {@link MethodArgumentNotValidException}. Jusqu'au chantier 7, elle répondait
+     * « Paramètre invalide. » sans dire quel champ était en faute — pour toutes les erreurs de corps.
+     * <p>
+     * Deux sortes de résultats : {@link ParameterErrors} pour un objet validé champ par champ (le corps
+     * JSON), et les erreurs directes d'un paramètre simple (l'en-tête).
+     */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ProblemDetail invalidMethodArguments(HandlerMethodValidationException e) {
+        List<String> erreurs = new ArrayList<>();
+        for (ParameterValidationResult resultat : e.getParameterValidationResults()) {
+            if (resultat instanceof ParameterErrors champs) {
+                champs.getFieldErrors().forEach(f -> erreurs.add(f.getField() + " " + f.getDefaultMessage()));
+                champs.getGlobalErrors().forEach(g -> erreurs.add(g.getDefaultMessage()));
+            } else {
+                String nom = nomDuParametre(resultat);
+                resultat.getResolvableErrors().forEach(r -> erreurs.add(nom + " " + r.getDefaultMessage()));
+            }
+        }
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
+                erreurs.isEmpty() ? "Paramètre invalide." : String.join(", ", erreurs));
+    }
+
+    /** Pour un en-tête, son nom HTTP ({@code Idempotency-Key}) parle mieux au marchand que le nom Java. */
+    private static String nomDuParametre(ParameterValidationResult resultat) {
+        RequestHeader entete = resultat.getMethodParameter().getParameterAnnotation(RequestHeader.class);
+        if (entete != null && !entete.value().isEmpty()) {
+            return entete.value();
+        }
+        String nom = resultat.getMethodParameter().getParameterName();
+        return nom != null ? nom : "paramètre";
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ProblemDetail invalidParameter(ConstraintViolationException e) {
         return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Paramètre invalide.");
     }
 

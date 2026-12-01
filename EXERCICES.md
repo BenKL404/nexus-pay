@@ -25,7 +25,7 @@ Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assert
 | 4 | ~~Prouver l'idempotence~~ **fait** | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
 | 5 | ~~Outbox + reprise~~ **fait** | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
 | 6 | ~~Client HTTP réel~~ **fait** (format provisoire) | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
-| 7 | Extensibilité | annotations, `ConstraintValidator`, `ServiceLoader`, réflexion | — |
+| 7 | ~~Extensibilité~~ **fait** (annotations, réflexion, `ConstraintValidator`) | annotations, `ConstraintValidator`, `ServiceLoader`, réflexion | — |
 | 8 | Mesure | JFR, JMH, allocation, thread-safety de `MessageDigest` | « métriques Prometheus » |
 
 Tous les chantiers sont faisables : Temurin 21.0.13.1 LTS est installé dans
@@ -257,3 +257,85 @@ l'avoir lancée — lancée, elle donnait l'inverse. Elle est remplacée ci-dess
 bloc `TimeoutException`, puis lance `./mvnw test -Dtest=Exercice6ClientHttpTest`. Un seul test échoue.
 Lis son assertion qui casse : qu'est-ce qu'elle mesure, et pourquoi l'appel a-t-il pourtant bien été
 coupé côté client ?
+
+---
+
+## Exercice 7 — annotations et réflexion : masquer les données personnelles — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur.
+
+**Le problème.** Un record Java génère son `toString()`, et celui de `CreatePaymentRequest` affichait
+`payerPhone=+22890123456`. Un simple `log.info("{}", requete)` aurait mis les numéros des clients dans
+les journaux.
+
+**La solution.** Une annotation `@Pii` posée sur le composant, un utilitaire `PiiMasking` qui la lit par
+réflexion et masque la valeur (`payerPhone=**********56`), et un test qui parcourt tout le code pour
+refuser un record sensible non protégé.
+
+**Notions couvertes.**
+
+- écrire une annotation : `@Retention(RUNTIME)` (sans quoi la réflexion ne la voit pas — un test le
+  montre avec `CLASS`), `@Target(RECORD_COMPONENT)`, et la **propagation** des annotations d'un composant
+  de record vers le champ, l'accesseur et le paramètre générés ;
+- réflexion sur les records : `getRecordComponents()`, `RecordComponent.getAccessor()`, le constructeur
+  canonique, `setAccessible` pour un record non public ;
+- `ClassValue` : un cache par classe, calculé une fois, qui ne retient pas les classes déchargées ;
+- scanner le classpath avec `ClassPathScanningCandidateComponentProvider` pour écrire un test
+  d'architecture.
+
+**Ce que les sabotages ont révélé** — deux fois, mes propres tests étaient faux :
+
+| Sabotage | Résultat |
+|---|---|
+| `@Pii` retirée, rétention `CLASS`, masquage neutralisé, paquet de scan mal orthographié | détectés |
+| `toString()` redéfini retiré | **non détecté** par la 1re version : pour un record, javac écrit réellement un `toString()` dans le `.class`, donc « le record déclare-t-il `toString` ? » répond toujours oui. Remplacé par un test de **comportement** (construire le record, regarder ce qui s'affiche) — maintenant détecté |
+| — | la 2e version donnait un **faux positif** : la sentinelle était mise dans tous les champs texte, et `merchantReference` l'affichait légitimement. Corrigé : sentinelle dans les seuls champs `@Pii` |
+
+Leçon : vérifier une *structure* (« la méthode existe ») est plus fragile que vérifier un
+*comportement* (« la valeur n'apparaît pas »). Et un scan qui ne trouve rien valide tout : le test
+`leScanTrouveBienLesRecords` est là pour que ça ne passe pas inaperçu.
+
+### Suite : contrainte `@PhoneMatchesProvider`
+
+Faite une fois les préfixes fournis (Yas : 70–73, 90–93 ; Moov : 78, 79, 96–99). Un numéro Moov ne peut
+pas payer par T-Money : la requête est refusée en 400 au lieu d'être envoyée à l'opérateur pour rien.
+
+**Notions couvertes.**
+
+- contrainte **au niveau de la classe** (`@Target(TYPE)`), seule façon de comparer deux champs ;
+- les trois attributs obligatoires d'une contrainte (`message`, `groups`, `payload`) ;
+- `ConstraintValidatorContext` : désactiver le message par défaut et rattacher l'erreur au champ
+  `payerPhone` avec `addPropertyNode` ;
+- un validateur qui ne signale **que sa** faute, pour ne pas doubler les messages de `@Pattern` ;
+- un enum à constructeur qui porte des données (`TMONEY("70", "71", …)`) ;
+- valider sans Spring avec `Validation.buildDefaultValidatorFactory()` ;
+- des tests dont les données viennent de la source externe, **pas** du code testé : remplacer `93` par
+  `94` dans l'enum fait échouer précisément les cas `93` et `94`.
+
+**Un bug ancien trouvé au passage.** Le test d'API attendait le message de la contrainte et a reçu
+« Paramètre invalide. ». En vérifiant sur le code d'avant le chantier, toutes les erreurs de corps
+(numéro mal formé, montant négatif…) donnaient ce même message, sans nommer le champ, depuis le premier
+commit. Cause : une contrainte sur l'en-tête `Idempotency-Key` fait valider toute la méthode par Spring,
+qui lève alors `HandlerMethodValidationException` ; le gestionnaire détaillé, celui de
+`MethodArgumentNotValidException`, n'était jamais appelé. Le test existant ne vérifiait que le statut 400.
+
+**Ce qui n'a pas été fait, et pourquoi.**
+
+- **Portabilité des numéros** : sans objet. Au Togo, changer d'opérateur, c'est changer de numéro
+  (précisé par l'utilisateur) ; le préfixe désigne donc toujours l'opérateur.
+- **`ServiceLoader`** : les opérateurs sont déjà découverts par Spring (`List<PaymentProvider>`).
+  Introduire `ServiceLoader` à côté ferait deux mécanismes de découverte pour une seule chose.
+
+**À essayer toi-même** (vérifié). Dans
+[WebhookNotification](src/main/java/tg/nexuspay/webhook/WebhookNotification.java), ajoute un troisième
+composant `String payerPhone`. Puis lance `./mvnw test -Dtest=Exercice7PiiTest` après chaque étape :
+
+1. sans rien d'autre : lis le message d'échec ;
+2. fais ce qu'il demande, relance : le message **change**. Que dit-il, et pourquoi l'étape 1 ne
+   suffisait-elle pas ?
+3. corrige jusqu'à ce que ça passe, puis annule tes modifications.
+
+Pourquoi ce record et pas `CreatePaymentRequest` : `WebhookNotification` n'est construit que par Jackson,
+jamais par `new` dans le code. Ajouter un composant à `CreatePaymentRequest` changerait son constructeur,
+et une dizaine de tests ne compileraient plus — tu verrais des erreurs de compilation, pas le garde-fou.
+(C'était ma première proposition ; je l'ai vérifiée avant de te l'envoyer, et elle ne marchait pas.)
