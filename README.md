@@ -14,6 +14,7 @@ Le projet met l'accent sur ce qu'on attend d'un système de paiement en banque :
 | Statuts cohérents | `PENDING → SUCCESS / FAILED`, et un statut final ne change plus. Un webhook rejoué est ignoré ; un webhook contradictoire est refusé (409). |
 | Montants exacts | Francs CFA (XOF) sans centimes, stockés en entier : aucune erreur d'arrondi. |
 | Traçabilité | Journal d'audit en ajout seul, écrit dans la même transaction que l'opération. |
+| Appels opérateur fiables | Pattern outbox : la demande est enregistrée avec le paiement, puis envoyée à l'opérateur hors transaction, avec reprise automatique (backoff exponentiel) et abandon après 5 échecs. |
 | Erreurs lisibles | Format RFC 9457 (Problem Details) avec un `code` stable. |
 | Concurrence | Verrouillage optimiste (`@Version`) sur les paiements. |
 
@@ -42,6 +43,8 @@ curl -X POST http://localhost:8080/api/v1/payments \
 
 `201 Created` avec le paiement en `PENDING`. La même requête rejouée renvoie `200` et l'en-tête `Idempotent-Replayed: true`.
 
+L'opérateur est contacté **après** la réponse, en arrière-plan : `providerReference` vaut `null` dans la réponse `201`, puis est renseignée en général dans la seconde. Consulter le paiement (`GET`) pour la lire. Si l'opérateur reste injoignable après 5 tentatives, le paiement passe en `FAILED`.
+
 ### Consulter un paiement et son audit
 
 ```
@@ -65,6 +68,7 @@ api/          contrôleurs REST et gestion des erreurs
 payment/      entité Payment, règles de transition, service
 idempotency/  clés d'idempotence
 provider/     adaptateurs opérateurs (simulateurs pour l'instant)
+outbox/       appels opérateur hors transaction, reprise automatique
 webhook/      vérification de signature et traitement des notifications
 audit/        journal d'audit
 ```
@@ -75,7 +79,7 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 
 - [x] Paiement idempotent, webhooks signés, audit, tests
 - [ ] Authentification des marchands (clé API + Spring Security)
-- [ ] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
+- [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
 - [ ] Expiration des paiements restés `PENDING`
 - [ ] Rapprochement quotidien avec les relevés des opérateurs
 - [ ] Clients HTTP réels T-Money / Flooz (sandbox)

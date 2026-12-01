@@ -17,6 +17,14 @@ nexuspay:
     # À fournir par variables d'environnement en production.
     tmoney-secret: ${TMONEY_WEBHOOK_SECRET:dev-tmoney-secret}
     flooz-secret: ${FLOOZ_WEBHOOK_SECRET:dev-flooz-secret}
+  # Appels opérateur hors transaction (voir OutboxProperties pour le sens de chaque réglage).
+  outbox:
+    poll-interval: PT1S
+    batch-size: 20
+    max-attempts: 5
+    base-delay: PT2S
+    max-delay: PT5M
+    lease: PT30S
 
 management:
   endpoints:

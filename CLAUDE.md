@@ -48,14 +48,18 @@ donc `target/classes` peut dater d'un build précédent. Passer par `clean` (`ma
 ## Architecture
 
 Découpage par domaine sous `src/main/java/tg/nexuspay/` : `api/` (REST + erreurs), `payment/`,
-`idempotency/`, `provider/` (adaptateurs opérateurs), `webhook/`, `audit/`, `common/`.
+`idempotency/`, `provider/` (adaptateurs opérateurs), `outbox/`, `webhook/`, `audit/`, `common/`.
 
-Deux flux seulement, et ils se rejoignent sur l'entité `Payment` :
+Trois flux, qui se rejoignent sur l'entité `Payment` :
 
 1. **Création** — `PaymentController` → `PaymentService.create` : hache la requête, insère la clé
-   d'idempotence, crée le `Payment`, appelle l'opérateur via `ProviderRegistry`, écrit l'audit. Le tout
-   dans une seule transaction (simplification assumée, voir plus bas).
-2. **Notification** — `WebhookController` → `WebhookService.handle` : vérifie la signature HMAC,
+   d'idempotence, crée le `Payment` et une `OutboxTask`, écrit l'audit. Une seule transaction, **sans
+   appel opérateur** : la réponse `201` a une `providerReference` nulle.
+2. **Initiation** — `OutboxScheduling` (toutes les `poll-interval`) → `OutboxDispatcher.dispatchDue` :
+   pour chaque tâche échue, en parallèle sur threads virtuels, réclame la tâche (transaction courte),
+   appelle l'opérateur **hors transaction**, puis enregistre la référence ou programme une reprise
+   (transaction courte). Abandon après `max-attempts` : le paiement passe en `FAILED`.
+3. **Notification** — `WebhookController` → `WebhookService.handle` : vérifie la signature HMAC,
    retrouve le paiement par `providerReference`, applique le statut final, écrit l'audit.
 
 ### Invariants à ne pas casser
@@ -64,15 +68,34 @@ Deux flux seulement, et ils se rejoignent sur l'entité `Payment` :
 `IdempotencyRecord` implémente `Persistable<String>` avec un flag `@Transient isNew` pour que Spring Data
 fasse toujours un `INSERT` (et non un `merge`) ; `PaymentService.create` utilise `saveAndFlush` pour
 provoquer la violation de clé primaire immédiatement ; `ApiExceptionHandler` traduit la
-`DataIntegrityViolationException` qui en résulte en `409 CONCURRENT_REQUEST`. Remplacer `saveAndFlush` par
-`save`, ou retirer `Persistable`, casse silencieusement la protection contre le double débit en
-requêtes simultanées.
+`DataIntegrityViolationException` qui en résulte en `409 CONCURRENT_REQUEST`.
 
-C'est **vérifié** par [Exercice4ConcurrenceTest](src/test/java/tg/nexuspay/exercices/Exercice4ConcurrenceTest.java)
-(20 requêtes simultanées, vrai serveur HTTP). Avec `save`, statuts HTTP et contenu de la base restent
-corrects, mais l'opérateur est appelé 10 fois : seul l'espion `@MockitoSpyBean` sur le provider le
-détecte. Ne jamais affaiblir cette assertion `verify(tmoney, times(1))`. Ce test démarre son propre
-contexte Spring (port aléatoire + espion), ce qui ajoute ~3 s au build.
+Vérifié par [Exercice4ConcurrenceTest](src/test/java/tg/nexuspay/exercices/Exercice4ConcurrenceTest.java)
+(20 requêtes simultanées, vrai serveur HTTP, espion `@MockitoSpyBean` sur le provider). Ne jamais
+affaiblir son assertion `verify(tmoney, times(1))`. Historique utile : **avant** l'outbox, remplacer
+`saveAndFlush` par `save` provoquait 10 appels opérateur avec des statuts HTTP corrects. **Depuis**
+l'outbox, le même remplacement est sans effet sur le double débit (vérifié) : la création n'appelle plus
+l'opérateur, et un perdant voit toute sa transaction annulée, tâche d'outbox comprise. `saveAndFlush`
+reste préférable — les perdants échouent avant d'écrire la tâche et l'audit — mais ce n'est plus lui qui
+protège le client.
+
+**Outbox.** Les transitions d'une `OutboxTask` passent **uniquement** par les `UPDATE` conditionnels de
+`OutboxTaskRepository` (`claim`, `complete`, `scheduleRetry`, `abandon`), qui renvoient 0 ou 1. Ne jamais
+charger l'entité pour la modifier puis la sauvegarder : deux instances pourraient écrire chacune leur
+état. `attempts` sert de jeton de clôture : un worker ne conclut que la tentative qu'il a réclamée. En
+`IN_PROGRESS`, `next_attempt_at` est la fin du bail ; une tâche au bail expiré est reprise. Conséquences :
+
+- garantie « au moins une fois » : l'opérateur peut recevoir deux fois la même demande (redémarrage en
+  plein appel). Un vrai `PaymentProvider` **doit** transmettre `payment.getId()` comme clé d'idempotence ;
+- `lease` doit dépasser le délai maximal d'un appel opérateur (à régler avec le timeout HTTP du futur
+  client réel), sinon une seconde instance reprend une tâche encore en cours ;
+- `OutboxDispatcher` utilise `TransactionTemplate` et non `@Transactional` : l'appel opérateur doit
+  rester hors transaction, et un `@Transactional` sur une méthode appelée via `this` serait ignoré
+  (proxy contourné).
+
+Limite connue, non traitée : si l'opérateur envoie son webhook avant que le dispatcher ait enregistré la
+référence, `WebhookService` répond 404 (paiement introuvable par référence). On compte sur la relance
+de l'opérateur.
 
 **Signature des webhooks.** Le corps est reçu en `byte[]` brut dans `WebhookController` parce que le HMAC
 porte sur les octets exacts envoyés par l'opérateur. Ne pas remplacer ce paramètre par un DTO désérialisé :
@@ -87,8 +110,9 @@ la couche idempotente par-dessus (même statut rejoué = ignoré, statut contrad
 depuis une transaction existante, sinon il lève une exception. C'est volontaire — une trace ne doit jamais
 survivre à une opération annulée.
 
-**Mutations implicites.** Les entités chargées ou créées dans une méthode `@Transactional` sont persistées
-par dirty checking : `attachProviderReference` et `complete` ne sont pas suivis d'un `save` explicite.
+**Mutations implicites.** Les entités chargées ou créées dans une transaction sont persistées par dirty
+checking : `attachProviderReference` et `complete` ne sont pas suivis d'un `save` explicite (y compris
+dans les `TransactionTemplate` de `OutboxDispatcher`).
 
 ### Erreurs HTTP
 
@@ -139,6 +163,20 @@ Les tests d'intégration PostgreSQL via Testcontainers sont au programme mais pa
 méthodes de test. Les tests doivent donc générer des clés d'idempotence uniques (`UUID.randomUUID()`) et
 raisonner en *variation* de compteurs (`payments.count()` avant/après) plutôt qu'en valeurs absolues.
 
+La base H2 (`jdbc:h2:mem:nexuspay`, `DB_CLOSE_DELAY=-1`) est même partagée **entre classes de test**, y
+compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox :
+
+- la tâche de fond est désactivée en test (`nexuspay.outbox.scheduling-enabled: false`) ; un test qui a
+  besoin d'une `providerReference` appelle `OutboxDispatcher.dispatchDue()` **en boucle jusqu'à liste
+  vide** — un passage ne traite que `batch-size` tâches et peut tomber sur celles d'autres tests ;
+- le dispatcher traite toutes les tâches échues : filtrer résultats et `verify` d'espion sur l'id ou la
+  référence du paiement du test (`argThat(...)`), jamais `any()` ;
+- [Exercice5PlanificationTest](src/test/java/tg/nexuspay/exercices/Exercice5PlanificationTest.java), seul
+  test qui active la tâche de fond, porte `@DirtiesContext` : sans cela, son planificateur resterait
+  actif dans le cache de contextes et traiterait les tâches des tests suivants ;
+- [Exercice5OutboxTest](src/test/java/tg/nexuspay/exercices/Exercice5OutboxTest.java) remplace le bean
+  `Clock` par une `TestClock` statique (`@TestBean`) pour tester backoff et bail sans attendre.
+
 ## Parcours d'apprentissage
 
 [EXERCICES.md](EXERCICES.md) décrit un parcours Java avancé adossé aux manques réels du code et à la
@@ -168,6 +206,10 @@ Le chantier 4 (concurrence) a été implémenté par Claude le 2026-12-01 sur de
 code de production : il prouve l'idempotence existante (voir « Invariants ») et rend `TestClock` sûre
 entre threads via `AtomicReference.updateAndGet`. Un champ `volatile` seul **ne suffit pas** (vérifié :
 secondes perdues sous 10 000 threads) ; ne pas « simplifier » dans ce sens.
+
+Le chantier 5 (outbox) a été implémenté par Claude le 2026-12-01 sur demande. Il **change le contrat de
+l'API** : `POST /api/v1/payments` renvoie désormais `providerReference: null`, renseignée ensuite par le
+dispatcher. Voir « Outbox » dans les invariants. Migration `V2__outbox.sql`.
 
 ## Montants
 

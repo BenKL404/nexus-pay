@@ -14,3 +14,6 @@ nexuspay:
   webhooks:
     tmoney-secret: test-tmoney-secret
     flooz-secret: test-flooz-secret
+  outbox:
+    # Les tests appellent OutboxDispatcher.dispatchDue() eux-mêmes, au moment voulu.
+    scheduling-enabled: false

@@ -1,7 +1,7 @@
 package tg.nexuspay.exercices;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -26,6 +26,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import tg.nexuspay.outbox.OutboxDispatcher;
+import tg.nexuspay.payment.Payment;
 import tg.nexuspay.provider.MockTMoneyProvider;
 
 /**
@@ -34,13 +36,19 @@ import tg.nexuspay.provider.MockTMoneyProvider;
  * Vrai serveur HTTP ({@code RANDOM_PORT}), vraies transactions, vraies requêtes simultanées envoyées
  * par {@link HttpClient} depuis des threads virtuels.
  * <p>
- * <b>Pourquoi l'espion sur l'opérateur est l'assertion décisive.</b> Vérifié en remplaçant
- * {@code saveAndFlush} par {@code save} dans {@code PaymentService.create} : les statuts HTTP restent
- * {@code {200=10, 201=1, 409=9}}, la base ne contient qu'un paiement — et l'opérateur est appelé
- * <b>10 fois</b>. Sans flush, l'insertion de la clé d'idempotence est repoussée au commit, donc après
- * l'appel à l'opérateur : chaque perdant déclenche une demande de débit avant d'échouer. Sa transaction
- * est annulée ; la demande envoyée sur le téléphone du client, elle, ne l'est pas. Seul le compte des
- * appels à {@code initiate} détecte ce bug.
+ * <b>Pourquoi l'espion sur l'opérateur est l'assertion décisive.</b> Au chantier 4, quand l'opérateur
+ * était appelé dans la transaction de création, remplacer {@code saveAndFlush} par {@code save} dans
+ * {@code PaymentService.create} laissait les statuts HTTP à {@code {200=10, 201=1, 409=9}} et la base à
+ * un paiement — mais l'opérateur était appelé <b>10 fois</b>. Seul le compte des appels à
+ * {@code initiate} détectait ce bug.
+ * <p>
+ * <b>Depuis le chantier 5 (outbox)</b>, la création n'appelle plus l'opérateur : elle écrit une tâche,
+ * dans la même transaction que le paiement. Un perdant de la course voit sa transaction entière
+ * annulée, tâche comprise, avant que quiconque ait appelé l'opérateur. Le test vérifie donc qu'une
+ * seule tâche existe, puis fait passer le dispatcher et compte les appels.
+ * <p>
+ * Les vérifications de l'espion filtrent sur la référence marchande du test : le dispatcher traite
+ * <em>toutes</em> les tâches échues de la base, y compris celles laissées par d'autres tests.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class Exercice4ConcurrenceTest {
@@ -52,6 +60,9 @@ class Exercice4ConcurrenceTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    OutboxDispatcher dispatcher;
 
     /** Espion sur l'opérateur : chaque appel à {@code initiate} = une demande de débit au client. */
     @MockitoSpyBean
@@ -122,6 +133,26 @@ class Exercice4ConcurrenceTest {
                 "SELECT COUNT(*) FROM payments WHERE merchant_reference = ?", Long.class, reference);
     }
 
+    private long tachesOutboxPour(String reference) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM outbox_tasks t JOIN payments p ON p.id = t.payment_id"
+                + " WHERE p.merchant_reference = ?", Long.class, reference);
+    }
+
+    /**
+     * Un passage du dispatcher ne traite que {@code batch-size} tâches, les plus anciennes d'abord. La
+     * base étant partagée avec d'autres tests, on boucle jusqu'à ce qu'il n'y ait plus rien d'échu.
+     * La boucle termine : une tâche traitée est soit finie, soit reprogrammée dans le futur.
+     */
+    private void toutDispatcher() {
+        while (!dispatcher.dispatchDue().isEmpty()) {
+            // on continue
+        }
+    }
+
+    private static Payment deReference(String reference) {
+        return argThat(p -> p != null && reference.equals(p.getMerchantReference()));
+    }
+
     @Test
     void vingtRequetesSimultaneesAvecLaMemeCleNeDebitentQuUneFois() throws Exception {
         String cle = UUID.randomUUID().toString();
@@ -138,10 +169,12 @@ class Exercice4ConcurrenceTest {
         // Exactement un gagnant, les autres rejoués (200) ou refusés le temps du traitement (409).
         assertThat(parStatut).as("répartition des statuts").containsEntry(201, 1L);
         assertThat(parStatut.keySet()).as("statuts autorisés").isSubsetOf(201, 200, 409);
-        // Une seule ligne en base...
+        // Une seule ligne en base, une seule tâche d'outbox...
         assertThat(paiementsPour(reference)).isEqualTo(1);
-        // ...et surtout, un seul appel à l'opérateur : le client n'a reçu qu'une demande de débit.
-        verify(tmoney, times(1)).initiate(any());
+        assertThat(tachesOutboxPour(reference)).isEqualTo(1);
+        // ...et surtout, une fois le dispatcher passé, un seul appel à l'opérateur.
+        toutDispatcher();
+        verify(tmoney, times(1)).initiate(deReference(reference));
     }
 
     /**
@@ -161,6 +194,8 @@ class Exercice4ConcurrenceTest {
 
         assertThat(statuts).containsOnly(201);
         assertThat(paiementsPour(reference)).isEqualTo(REQUETES);
-        verify(tmoney, times(REQUETES)).initiate(any());
+        assertThat(tachesOutboxPour(reference)).isEqualTo(REQUETES);
+        toutDispatcher();
+        verify(tmoney, times(REQUETES)).initiate(deReference(reference));
     }
 }

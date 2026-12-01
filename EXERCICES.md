@@ -23,7 +23,7 @@ Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assert
 | 2 | ~~Identité des entités~~ **fait** | contrat `equals`/`hashCode`, `instanceof` à motif, proxies Hibernate | — |
 | 3 | ~~Erreurs typées~~ **fait** | `sealed interface`, `switch` à motifs, exhaustivité à la compilation | — |
 | 4 | ~~Prouver l'idempotence~~ **fait** | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
-| 5 | Outbox + reprise | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
+| 5 | ~~Outbox + reprise~~ **fait** | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
 | 6 | Client HTTP réel | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
 | 7 | Extensibilité | annotations, `ConstraintValidator`, `ServiceLoader`, réflexion | — |
 | 8 | Mesure | JFR, JMH, allocation, thread-safety de `MessageDigest` | « métriques Prometheus » |
@@ -162,3 +162,49 @@ paiement. Aucun test n'envoyait jamais deux requêtes en même temps.
 **À essayer toi-même.** Dans `Exercice4ConcurrenceTest`, retire les deux `CountDownLatch` (envoie
 chaque requête dès que sa tâche démarre) et regarde la répartition des statuts dans la sortie : combien
 de 409 reste-t-il ? Ce que ça dit de la fiabilité d'un test de concurrence sans ligne de départ.
+
+---
+
+## Exercice 5 — outbox et reprise automatique — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur. **Change le contrat de l'API** : la réponse `201`
+> n'a plus de `providerReference`.
+
+**Le problème.** L'opérateur était appelé dans la transaction de création. Une connexion à la base et
+des verrous restaient tenus pendant un appel réseau, et un échec de l'opérateur faisait échouer la
+création elle-même, sans reprise possible.
+
+**La solution.** La création écrit le paiement **et** une tâche dans la même transaction. Un dispatcher
+lit les tâches échues et appelle l'opérateur hors transaction, en parallèle sur threads virtuels.
+
+**Notions couvertes.**
+
+- frontières de transaction explicites avec `TransactionTemplate`, et le piège de l'auto-invocation
+  qui rend `@Transactional` inopérant sur un appel via `this` ;
+- compare-and-set **en base** : un `UPDATE ... WHERE` qui renvoie 0 ou 1, l'équivalent entre machines
+  de l'`AtomicReference.compareAndSet` du chantier 4 ;
+- bail (lease) et jeton de clôture (fencing token) ;
+- backoff exponentiel plafonné, et le dépassement de `1L << n` ;
+- `invokeAll` sur threads virtuels, et pourquoi `StructuredTaskScope` n'a pas été retenu (il annule les
+  tâches sœurs en cas d'échec, ce qu'on ne veut pas ; et c'est une API en preview en Java 21) ;
+- `InterruptedException` : rétablir le drapeau plutôt que l'avaler ;
+- un `sealed interface` de résultats (`Outcome`), réutilisant le chantier 3 ;
+- `@TestBean` pour substituer la `TestClock` du chantier 1 au bean `Clock`.
+
+**Ce que les vérifications ont montré.**
+
+| Sabotage | Détecté ? |
+|---|---|
+| Backoff constant | oui, deux tests |
+| Jeton de clôture retiré de `complete` | **non** dans la 1re version des tests — réécrits, maintenant oui |
+| Bail ignoré dans `claim` | **non** dans la 1re version des tests — test concurrent ajouté, maintenant oui |
+| `@EnableScheduling` retiré | oui (`Exercice5PlanificationTest`) |
+| `saveAndFlush` → `save` (le bug du chantier 4) | plus de double débit : l'outbox a supprimé la faille |
+
+Leçon des deux « non » : un test peut passer pour une autre raison que celle qu'on croit. Ici, des
+protections redondantes (statut `DONE`, filtre de `findDue`) masquaient l'absence de celle qu'on
+voulait tester. Seul le sabotage le révèle.
+
+**À essayer toi-même.** Dans `OutboxProperties`, mets `lease` à `PT0S` et relance
+`Exercice5OutboxTest`. Lis quel test échoue et pourquoi : c'est la situation « l'appel opérateur dure
+plus longtemps que le bail ».

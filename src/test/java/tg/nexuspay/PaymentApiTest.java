@@ -19,6 +19,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tg.nexuspay.common.Hashing;
+import tg.nexuspay.outbox.OutboxDispatcher;
 import tg.nexuspay.payment.PaymentRepository;
 
 @SpringBootTest
@@ -36,6 +37,9 @@ class PaymentApiTest {
     @Autowired
     PaymentRepository payments;
 
+    @Autowired
+    OutboxDispatcher dispatcher;
+
     private String body(long amount, String reference) {
         return """
                 {"amount": %d, "provider": "TMONEY", "payerPhone": "+22890123456", "merchantReference": "%s"}
@@ -52,6 +56,21 @@ class PaymentApiTest {
         return objectMapper.readTree(result.getResponse().getContentAsString());
     }
 
+    /**
+     * Fait passer le dispatcher d'outbox (désactivé en tâche de fond pendant les tests), puis relit le
+     * paiement : c'est à ce moment seulement qu'il reçoit sa référence opérateur. On boucle, car un
+     * passage ne traite que {@code batch-size} tâches et la base est partagée avec d'autres tests.
+     */
+    private JsonNode initier(JsonNode payment) throws Exception {
+        while (!dispatcher.dispatchDue().isEmpty()) {
+            // on continue
+        }
+        MvcResult result = mvc.perform(get("/api/v1/payments/" + payment.get("id").asText()))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
     private String webhook(String providerReference, String status) {
         return """
                 {"providerReference": "%s", "status": "%s"}
@@ -64,7 +83,12 @@ class PaymentApiTest {
 
         assertThat(payment.get("status").asText()).isEqualTo("PENDING");
         assertThat(payment.get("currency").asText()).isEqualTo("XOF");
-        assertThat(payment.get("providerReference").asText()).startsWith("TM-");
+        // Outbox : l'opérateur n'a pas encore été appelé au moment de la réponse 201.
+        assertThat(payment.get("providerReference").isNull()).isTrue();
+
+        JsonNode initie = initier(payment);
+        assertThat(initie.get("providerReference").asText()).startsWith("TM-");
+        assertThat(initie.get("status").asText()).isEqualTo("PENDING");
     }
 
     @Test
@@ -119,7 +143,7 @@ class PaymentApiTest {
 
     @Test
     void webhookSigneValideLePaiementEtLaisseUneTraceAudit() throws Exception {
-        JsonNode payment = createPayment(UUID.randomUUID().toString(), body(2500, "CMD-600"));
+        JsonNode payment = initier(createPayment(UUID.randomUUID().toString(), body(2500, "CMD-600")));
         String id = payment.get("id").asText();
         String json = webhook(payment.get("providerReference").asText(), "SUCCESS");
 
@@ -134,14 +158,15 @@ class PaymentApiTest {
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
 
         mvc.perform(get("/api/v1/payments/" + id + "/audit"))
-                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$.length()").value(3))
                 .andExpect(jsonPath("$[0].action").value("PAYMENT_CREATED"))
-                .andExpect(jsonPath("$[1].action").value("PAYMENT_SUCCESS"));
+                .andExpect(jsonPath("$[1].action").value("PROVIDER_INITIATED"))
+                .andExpect(jsonPath("$[2].action").value("PAYMENT_SUCCESS"));
     }
 
     @Test
     void webhookAvecMauvaiseSignatureEstRejete() throws Exception {
-        JsonNode payment = createPayment(UUID.randomUUID().toString(), body(2500, "CMD-700"));
+        JsonNode payment = initier(createPayment(UUID.randomUUID().toString(), body(2500, "CMD-700")));
         String json = webhook(payment.get("providerReference").asText(), "SUCCESS");
 
         mvc.perform(post("/api/v1/webhooks/tmoney")
@@ -157,7 +182,7 @@ class PaymentApiTest {
 
     @Test
     void webhookRejoueEstIgnoreEtWebhookContradictoireRefuse() throws Exception {
-        JsonNode payment = createPayment(UUID.randomUUID().toString(), body(2500, "CMD-800"));
+        JsonNode payment = initier(createPayment(UUID.randomUUID().toString(), body(2500, "CMD-800")));
         String reference = payment.get("providerReference").asText();
         String success = webhook(reference, "SUCCESS");
         String failed = webhook(reference, "FAILED");

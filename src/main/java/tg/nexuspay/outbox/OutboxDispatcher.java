@@ -1,0 +1,225 @@
+package tg.nexuspay.outbox;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Limit;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+import tg.nexuspay.audit.AuditService;
+import tg.nexuspay.payment.Payment;
+import tg.nexuspay.payment.PaymentRepository;
+import tg.nexuspay.payment.PaymentStatus;
+import tg.nexuspay.provider.ProviderRegistry;
+
+/**
+ * Exécute les tâches d'outbox : appelle l'opérateur pour chaque paiement en attente d'initiation.
+ * <p>
+ * <b>Pourquoi l'appel opérateur est hors transaction.</b> Une transaction tient une connexion à la base
+ * et des verrous. Les garder pendant un appel réseau de plusieurs secondes épuise le pool de
+ * connexions dès que l'opérateur ralentit. Ici, chaque étape en base est une transaction courte, et
+ * l'appel réseau se fait entre deux, sans rien tenir.
+ * <p>
+ * <b>Pourquoi {@link TransactionTemplate} et pas {@code @Transactional}.</b> {@code @Transactional}
+ * fonctionne par proxy : il ne s'applique que si la méthode est appelée <em>depuis un autre bean</em>.
+ * Un appel {@code this.etape()} à l'intérieur de cette classe contournerait le proxy, et l'annotation
+ * serait silencieusement ignorée. Le template rend chaque frontière de transaction explicite.
+ * <p>
+ * <b>Garantie : au moins une fois, pas exactement une fois.</b> Si l'application s'arrête après la
+ * réponse de l'opérateur mais avant d'avoir enregistré la référence, la tâche est reprise à l'expiration
+ * du bail et l'opérateur est rappelé. Aucune outbox ne peut l'éviter seule. La parade est côté
+ * opérateur : lui transmettre l'id du paiement comme clé d'idempotence (voir {@code PaymentProvider}).
+ */
+@Component
+public class OutboxDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(OutboxDispatcher.class);
+    private static final int MAX_ERROR_LENGTH = 500;
+
+    /** Ce qu'il est advenu d'une tâche lors d'un passage. Hiérarchie scellée, comme au chantier 3. */
+    public sealed interface Outcome {
+        UUID paymentId();
+
+        /** L'opérateur a accepté ; la référence est enregistrée. */
+        record Initiated(UUID paymentId, int attempt, String providerReference) implements Outcome {
+        }
+
+        /** L'opérateur a échoué ; nouvelle tentative programmée. */
+        record RetryScheduled(UUID paymentId, int attempt, Instant nextAttemptAt, String error) implements Outcome {
+        }
+
+        /** Trop d'échecs ; le paiement est passé en FAILED. */
+        record Abandoned(UUID paymentId, int attempt, String error) implements Outcome {
+        }
+
+        /** Un autre worker a réclamé la tâche avant nous : rien fait. */
+        record NotClaimed(UUID paymentId) implements Outcome {
+        }
+
+        /**
+         * Notre bail a expiré pendant l'appel et un autre worker a repris la tâche : notre résultat est
+         * ignoré (le jeton {@code attempt} ne correspond plus).
+         */
+        record Superseded(UUID paymentId, int attempt) implements Outcome {
+        }
+
+        /**
+         * Erreur inattendue (base indisponible…). La tâche reste {@code IN_PROGRESS} ; elle sera
+         * reprise à l'expiration du bail. Aucun traitement spécial n'est nécessaire : c'est le bail.
+         */
+        record Crashed(UUID paymentId, String error) implements Outcome {
+        }
+    }
+
+    private record Claim(int attempt, Payment payment) {
+    }
+
+    private final OutboxTaskRepository tasks;
+    private final PaymentRepository payments;
+    private final ProviderRegistry providers;
+    private final AuditService audit;
+    private final TransactionTemplate tx;
+    private final Clock clock;
+    private final OutboxProperties properties;
+
+    public OutboxDispatcher(OutboxTaskRepository tasks, PaymentRepository payments, ProviderRegistry providers,
+                            AuditService audit, TransactionTemplate tx, Clock clock, OutboxProperties properties) {
+        this.tasks = tasks;
+        this.payments = payments;
+        this.providers = providers;
+        this.audit = audit;
+        this.tx = tx;
+        this.clock = clock;
+        this.properties = properties;
+    }
+
+    /**
+     * Traite les tâches échues, en parallèle, une par thread virtuel.
+     * <p>
+     * {@code invokeAll} attend la fin de toutes les tâches. Chaque tâche gère ses propres échecs et
+     * renvoie un {@link Outcome} : l'échec d'une tâche n'interrompt pas les autres. C'est pour cela
+     * que {@code StructuredTaskScope} (concurrence structurée) n'est pas utilisé ici : son intérêt est
+     * d'annuler les sœurs d'une tâche qui échoue, ce qu'on ne veut justement pas — et c'est encore une
+     * API en preview en Java 21, qui exige {@code --enable-preview} jusqu'en production.
+     *
+     * @return le résultat de chaque tâche traitée ; vide s'il n'y avait rien à faire
+     */
+    public List<Outcome> dispatchDue() {
+        List<UUID> due = tx.execute(s -> tasks.findDue(clock.instant(), Limit.of(properties.batchSize())));
+        if (due == null || due.isEmpty()) {
+            return List.of();
+        }
+
+        List<Callable<Outcome>> travaux = due.stream()
+                .map(id -> (Callable<Outcome>) () -> process(id))
+                .toList();
+
+        List<Future<Outcome>> futurs;
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            futurs = executor.invokeAll(travaux);
+        } catch (InterruptedException e) {
+            // On rétablit le drapeau d'interruption : l'avaler ferait croire à l'appelant que tout va bien.
+            Thread.currentThread().interrupt();
+            return List.of();
+        }
+
+        List<Outcome> resultats = new ArrayList<>(futurs.size());
+        for (int i = 0; i < futurs.size(); i++) {
+            resultats.add(resultat(due.get(i), futurs.get(i)));
+        }
+        return resultats;
+    }
+
+    private static Outcome resultat(UUID id, Future<Outcome> futur) {
+        try {
+            return futur.get();
+        } catch (ExecutionException e) {
+            return new Outcome.Crashed(id, String.valueOf(e.getCause()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Outcome.Crashed(id, "interrompu");
+        }
+    }
+
+    Outcome process(UUID id) {
+        try {
+            // 1. Transaction courte : réclamer la tâche.
+            Instant now = clock.instant();
+            Claim claim = tx.execute(s -> {
+                if (tasks.claim(id, now, now.plus(properties.lease())) == 0) {
+                    return null;
+                }
+                int attempt = tasks.findById(id).orElseThrow().getAttempts();
+                return new Claim(attempt, payments.findById(id).orElseThrow());
+            });
+            if (claim == null) {
+                return new Outcome.NotClaimed(id);
+            }
+
+            // 2. Appel réseau, HORS de toute transaction.
+            String reference;
+            try {
+                reference = providers.get(claim.payment().getProvider()).initiate(claim.payment());
+            } catch (RuntimeException e) {
+                return tx.execute(s -> onFailure(id, claim.attempt(), e));
+            }
+
+            // 3. Transaction courte : enregistrer le résultat.
+            return tx.execute(s -> onSuccess(id, claim.attempt(), reference));
+        } catch (RuntimeException e) {
+            log.error("Tâche d'outbox {} : erreur inattendue, reprise à l'expiration du bail", id, e);
+            return new Outcome.Crashed(id, e.toString());
+        }
+    }
+
+    private Outcome onSuccess(UUID id, int attempt, String reference) {
+        if (tasks.complete(id, attempt, clock.instant()) == 0) {
+            log.warn("Tâche d'outbox {} : tentative {} dépassée par une autre, référence {} ignorée",
+                    id, attempt, reference);
+            return new Outcome.Superseded(id, attempt);
+        }
+        Payment payment = payments.findById(id).orElseThrow();
+        payment.attachProviderReference(reference, clock);
+        audit.record("PROVIDER_INITIATED", id, "reference=" + reference + " tentative=" + attempt);
+        return new Outcome.Initiated(id, attempt, reference);
+    }
+
+    private Outcome onFailure(UUID id, int attempt, RuntimeException cause) {
+        String error = tronquer(cause.toString());
+        Instant now = clock.instant();
+
+        if (attempt >= properties.maxAttempts()) {
+            if (tasks.abandon(id, attempt, error, now) == 0) {
+                return new Outcome.Superseded(id, attempt);
+            }
+            Payment payment = payments.findById(id).orElseThrow();
+            payment.complete(PaymentStatus.FAILED, clock);
+            audit.record("PAYMENT_FAILED", id,
+                    tronquer("initiation abandonnée après " + attempt + " tentatives : " + error));
+            log.error("Paiement {} abandonné après {} tentatives : {}", id, attempt, error);
+            return new Outcome.Abandoned(id, attempt, error);
+        }
+
+        Instant next = now.plus(properties.backoff(attempt));
+        if (tasks.scheduleRetry(id, attempt, next, error, now) == 0) {
+            return new Outcome.Superseded(id, attempt);
+        }
+        audit.record("PROVIDER_INITIATION_FAILED", id,
+                tronquer("tentative=" + attempt + " reprise=" + next + " erreur=" + error));
+        log.warn("Paiement {} : tentative {} échouée, reprise à {} : {}", id, attempt, next, error);
+        return new Outcome.RetryScheduled(id, attempt, next, error);
+    }
+
+    private static String tronquer(String s) {
+        return s.length() <= MAX_ERROR_LENGTH ? s : s.substring(0, MAX_ERROR_LENGTH);
+    }
+}
