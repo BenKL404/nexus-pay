@@ -82,6 +82,6 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 - [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
 - [ ] Expiration des paiements restés `PENDING`
 - [ ] Rapprochement quotidien avec les relevés des opérateurs
-- [ ] Clients HTTP réels T-Money / Flooz (sandbox)
+- [~] Clients HTTP T-Money / Flooz : client générique prêt (délais, annulation, classement des erreurs, clé d'idempotence), activable par `TMONEY_MODE=http` / `FLOOZ_MODE=http`. Format des messages à adapter à la documentation sandbox, pas encore disponible
 - [ ] Tests d'intégration PostgreSQL avec Testcontainers
 - [ ] Supervision : métriques Prometheus et tableau de bord Grafana

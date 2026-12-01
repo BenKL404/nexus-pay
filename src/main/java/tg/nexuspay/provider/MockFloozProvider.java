@@ -1,6 +1,7 @@
 package tg.nexuspay.provider;
 
 import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tg.nexuspay.payment.Payment;
 
@@ -8,6 +9,8 @@ import tg.nexuspay.payment.Payment;
  * Simulateur Flooz (Moov Money) : renvoie une référence sans appeler de vraie API.
  */
 @Component
+@ConditionalOnProperty(prefix = "nexuspay.operators.flooz", name = "mode", havingValue = "mock",
+        matchIfMissing = true)
 public class MockFloozProvider implements PaymentProvider {
 
     @Override

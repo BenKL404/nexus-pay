@@ -24,7 +24,7 @@ Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assert
 | 3 | ~~Erreurs typées~~ **fait** | `sealed interface`, `switch` à motifs, exhaustivité à la compilation | — |
 | 4 | ~~Prouver l'idempotence~~ **fait** | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
 | 5 | ~~Outbox + reprise~~ **fait** | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
-| 6 | Client HTTP réel | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
+| 6 | ~~Client HTTP réel~~ **fait** (format provisoire) | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
 | 7 | Extensibilité | annotations, `ConstraintValidator`, `ServiceLoader`, réflexion | — |
 | 8 | Mesure | JFR, JMH, allocation, thread-safety de `MessageDigest` | « métriques Prometheus » |
 
@@ -208,3 +208,52 @@ voulait tester. Seul le sabotage le révèle.
 **À essayer toi-même.** Dans `OutboxProperties`, mets `lease` à `PT0S` et relance
 `Exercice5OutboxTest`. Lis quel test échoue et pourquoi : c'est la situation « l'appel opérateur dure
 plus longtemps que le bail ».
+
+---
+
+## Exercice 6 — client HTTP vers l'opérateur — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur. **Le format des messages est provisoire** : la
+> documentation T-Money / Flooz n'est pas disponible. Le client est générique, testé contre un faux
+> opérateur, et désactivé par défaut (`mode: mock`).
+
+**Ce qu'on croyait, ce qu'on a mesuré.** Avant d'écrire une ligne, trois expériences sur le JDK 21 du
+projet (fichiers `Timeouts.java`, `Goutte.java`, `Annule.java` dans le répertoire temporaire) :
+
+| Situation | `HttpRequest.timeout(500 ms / 1 s)` seul | Avec `get(délai)` + `cancel(true)` |
+|---|---|---|
+| Serveur muet 3 s avant les en-têtes | coupé à 511 ms | — |
+| En-têtes, puis 3 s de silence dans le corps | coupé à 501 ms | — |
+| Corps envoyé un octet toutes les 100 ms | **pas coupé : 4115 ms** | coupé à 1008 ms |
+| Côté serveur, après abandon du client | — | sans `cancel` : 40 octets sur 40 envoyés ; avec : 11 |
+
+D'où un délai global, et `CompletableFuture` employé pour une raison précise : borner tout l'échange et
+pouvoir **annuler**. Une première version gardait *aussi* `HttpRequest.timeout` ; retiré après avoir
+constaté que, à valeur égale, il ne servait à rien (tous les tests passent sans lui). Le reste du code reste synchrone : sur un thread virtuel, attendre
+ne coûte presque rien, et une chaîne de `thenApply` n'apporterait que de la complexité.
+
+**Notions couvertes.**
+
+- `HttpClient` : un seul par opérateur, partagé ; `connectTimeout` ; `Redirect.NEVER` ;
+- le délai global, l'annulation de l'échange réseau, et le timeout du JDK qui n'aurait pas suffi ;
+- classer les erreurs en « réessayer » / « abandonner », avec une classe `sealed` ;
+- l'ambiguïté d'un délai dépassé (l'opérateur a-t-il reçu la demande ?) et la clé d'idempotence qui
+  la rend inoffensive ;
+- ne pas laisser fuir de données personnelles dans les messages d'erreur ;
+- `@ConditionalOnProperty` pour choisir une implémentation, `@DynamicPropertySource` pour un port connu
+  seulement à l'exécution, `ApplicationContextRunner` pour tester qu'un contexte **refuse** de démarrer ;
+- un serveur HTTP de test sans dépendance : `com.sun.net.httpserver`, livré avec le JDK.
+
+**Sabotages** : annulation retirée, `send()` bloquant, corps recopié dans le message, refus traité comme
+temporaire, écrasement silencieux dans `ProviderRegistry`, contrôle des délais retiré — les six sont
+détectés. Un septième semblait ne pas l'être : il ne compilait pas, donc aucun test n'avait tourné.
+
+**Deux erreurs de ma part pendant ce chantier**, utiles à connaître : j'ai d'abord supposé que
+`HttpRequest.timeout` ne couvrait que l'attente des en-têtes (faux : il couvre le silence dans le corps
+aussi, mais pas la durée totale) ; puis j'ai proposé ici une expérience dont j'annonçais le résultat sans
+l'avoir lancée — lancée, elle donnait l'inverse. Elle est remplacée ci-dessous.
+
+**À essayer toi-même.** Dans `HttpPaymentProvider.envoyer`, supprime la ligne `futur.cancel(true);` du
+bloc `TimeoutException`, puis lance `./mvnw test -Dtest=Exercice6ClientHttpTest`. Un seul test échoue.
+Lis son assertion qui casse : qu'est-ce qu'elle mesure, et pourquoi l'appel a-t-il pourtant bien été
+coupé côté client ?

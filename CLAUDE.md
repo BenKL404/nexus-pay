@@ -86,9 +86,12 @@ charger l'entité pour la modifier puis la sauvegarder : deux instances pourraie
 `IN_PROGRESS`, `next_attempt_at` est la fin du bail ; une tâche au bail expiré est reprise. Conséquences :
 
 - garantie « au moins une fois » : l'opérateur peut recevoir deux fois la même demande (redémarrage en
-  plein appel). Un vrai `PaymentProvider` **doit** transmettre `payment.getId()` comme clé d'idempotence ;
-- `lease` doit dépasser le délai maximal d'un appel opérateur (à régler avec le timeout HTTP du futur
-  client réel), sinon une seconde instance reprend une tâche encore en cours ;
+  plein appel). `HttpPaymentProvider` envoie `payment.getId()` en en-tête `Idempotency-Key` ; tout
+  nouvel adaptateur **doit** faire de même ;
+- `lease` doit dépasser le `deadline` de chaque opérateur, sinon une seconde instance reprend une tâche
+  encore en cours. **Vérifié au démarrage** par `OperatorsConfiguration.verifierDelais` ;
+- un `ProviderException.Rejected` (refus définitif) fait abandonner la tâche dès la 1re tentative ;
+  toute autre exception est réessayée ;
 - `OutboxDispatcher` utilise `TransactionTemplate` et non `@Transactional` : l'appel opérateur doit
   rester hors transaction, et un `@Transactional` sur une méthode appelée via `this` serait ignoré
   (proxy contourné).
@@ -138,6 +141,37 @@ découplées des noms de records : renommer un record ne doit pas changer l'API 
 `NotFoundException` et `InvalidSignatureException` restent des exceptions distinctes, hors de la
 hiérarchie scellée.
 
+### Appels HTTP aux opérateurs
+
+Chaque opérateur a un mode (`nexuspay.operators.<op>.mode`) : `mock` (défaut, `Mock*Provider`) ou `http`
+(`HttpPaymentProvider`, créé par `OperatorsConfiguration`). Les deux beans portent des conditions
+inverses ; `ProviderRegistry` refuse de démarrer si deux adaptateurs déclarent le même opérateur.
+
+**Le format des messages HTTP est provisoire** (`POST {base-url}/payments`, réponse
+`{"reference": ...}`) : il a été défini sans documentation opérateur, faute d'accès sandbox. Ne pas le
+présenter comme l'API réelle de T-Money ou Flooz. À l'arrivée de la doc, seuls `corps()` et
+`reference()` de `HttpPaymentProvider` devraient changer.
+
+Ce qui, en revanche, est vérifié et ne doit pas être simplifié :
+
+- **Un délai global.** `HttpRequest.timeout` coupe un *silence* mais ne borne pas la durée totale
+  (mesuré : un corps envoyé goutte à goutte a tenu 4,1 s avec un timeout de 1 s). Le délai passe donc
+  par `sendAsync(...).get(deadline)`, **suivi de `cancel(true)`** : sans annulation, l'échange continue
+  en arrière-plan (mesuré : 40 octets reçus sur 40 contre 11 avec annulation). Ne pas remplacer par un
+  `send()` bloquant. `HttpRequest.timeout` n'est volontairement pas utilisé : à valeur égale, il est
+  redondant (tous les tests passent sans lui).
+- **Classement des erreurs** (`ProviderException`, scellée) : 2xx sans référence lisible, 408, 429, 5xx,
+  401, 403 et erreurs réseau → `Transient` (réessayer) ; autres 4xx et 3xx → `Rejected` (abandon). 401/403
+  sont temporaires exprès : un problème d'identifiants ne doit pas faire échouer les paiements.
+- **Pas de données personnelles dans les messages d'erreur** : jamais le corps de la réponse, que
+  l'opérateur peut remplir avec le numéro du payeur. Ces messages vont dans les journaux, `outbox_tasks`
+  et l'audit.
+- `base-url` vide (cas de `${TMONEY_BASE_URL:}` sans variable) est refusée au démarrage.
+
+Les tests utilisent [FauxOperateur](src/test/java/tg/nexuspay/exercices/FauxOperateur.java) : un serveur
+`com.sun.net.httpserver` du JDK, sur port aléatoire, dont le comportement se programme par
+`Idempotency-Key`.
+
 ### Ajouter un opérateur
 
 1. Ajouter la valeur dans l'enum `ProviderCode`.
@@ -145,6 +179,8 @@ hiérarchie scellée.
    l'injection de `List<PaymentProvider>` et l'indexe par `code()`.
 3. Ajouter le secret dans `WebhookProperties.secretFor` (le `switch` est exhaustif sur l'enum : l'oubli est
    une erreur de compilation) et la clé correspondante dans `application.yml` + `src/test/resources/application.yml`.
+4. Ajouter le champ dans `OperatorProperties` (son `switch` `of()` est aussi exhaustif), la condition
+   `@ConditionalOnProperty` sur le simulateur, et une méthode `@Bean` dans `OperatorsConfiguration`.
 
 Les implémentations actuelles (`MockTMoneyProvider`, `MockFloozProvider`) sont des simulateurs : elles
 renvoient une référence sans appel réseau.
@@ -210,6 +246,13 @@ secondes perdues sous 10 000 threads) ; ne pas « simplifier » dans ce sens.
 Le chantier 5 (outbox) a été implémenté par Claude le 2026-12-01 sur demande. Il **change le contrat de
 l'API** : `POST /api/v1/payments` renvoie désormais `providerReference: null`, renseignée ensuite par le
 dispatcher. Voir « Outbox » dans les invariants. Migration `V2__outbox.sql`.
+
+Le chantier 6 (client HTTP) a été implémenté par Claude le 2026-12-01 sur demande. Les opérateurs restent
+en mode `mock` par défaut ; voir « Appels HTTP aux opérateurs ».
+
+**Méthode de vérification utilisée sur tous les chantiers** : saboter le mécanisme protégé et constater
+qu'un test échoue. Piège rencontré : un sabotage qui **ne compile pas** ne fait échouer aucun test et
+ressemble à un sabotage non détecté. Toujours afficher les erreurs de compilation lors d'un sabotage.
 
 ## Montants
 

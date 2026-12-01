@@ -19,6 +19,7 @@ import tg.nexuspay.audit.AuditService;
 import tg.nexuspay.payment.Payment;
 import tg.nexuspay.payment.PaymentRepository;
 import tg.nexuspay.payment.PaymentStatus;
+import tg.nexuspay.provider.ProviderException;
 import tg.nexuspay.provider.ProviderRegistry;
 
 /**
@@ -197,15 +198,19 @@ public class OutboxDispatcher {
         String error = tronquer(cause.toString());
         Instant now = clock.instant();
 
-        if (attempt >= properties.maxAttempts()) {
+        // Un refus explicite de l'opérateur ne changera pas à la reprise : on abandonne tout de suite.
+        boolean refus = cause instanceof ProviderException.Rejected;
+        if (refus || attempt >= properties.maxAttempts()) {
             if (tasks.abandon(id, attempt, error, now) == 0) {
                 return new Outcome.Superseded(id, attempt);
             }
             Payment payment = payments.findById(id).orElseThrow();
             payment.complete(PaymentStatus.FAILED, clock);
-            audit.record("PAYMENT_FAILED", id,
-                    tronquer("initiation abandonnée après " + attempt + " tentatives : " + error));
-            log.error("Paiement {} abandonné après {} tentatives : {}", id, attempt, error);
+            String raison = refus
+                    ? "initiation refusée par l'opérateur : " + error
+                    : "initiation abandonnée après " + attempt + " tentatives : " + error;
+            audit.record("PAYMENT_FAILED", id, tronquer(raison));
+            log.error("Paiement {} : {}", id, raison);
             return new Outcome.Abandoned(id, attempt, error);
         }
 

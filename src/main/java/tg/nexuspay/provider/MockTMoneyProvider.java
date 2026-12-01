@@ -1,6 +1,7 @@
 package tg.nexuspay.provider;
 
 import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tg.nexuspay.payment.Payment;
 
@@ -9,6 +10,8 @@ import tg.nexuspay.payment.Payment;
  * À remplacer par un vrai client HTTP quand les accès sandbox seront disponibles.
  */
 @Component
+@ConditionalOnProperty(prefix = "nexuspay.operators.tmoney", name = "mode", havingValue = "mock",
+        matchIfMissing = true)
 public class MockTMoneyProvider implements PaymentProvider {
 
     @Override
