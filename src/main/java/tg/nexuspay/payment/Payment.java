@@ -7,16 +7,23 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.provider.ProviderCode;
+
 
 /**
  * Un paiement Mobile Money.
  * <p>
  * Le montant est stocké en francs CFA (XOF), qui n'ont pas de centimes : un {@code long} suffit
  * et évite toute erreur d'arrondi.
+ * <p>
+ * Les méthodes qui horodatent reçoivent une {@link Clock} en paramètre plutôt que d'appeler
+ * {@code Instant.now()}. Une entité JPA est instanciée par Hibernate, pas par Spring : rien ne peut
+ * lui être injecté, donc le temps entre par la signature. C'est ce qui rend testable une règle comme
+ * « un paiement resté PENDING plus de 15 minutes expire » sans faire dormir le thread.
  */
 @Entity
 @Table(name = "payments")
@@ -61,7 +68,8 @@ public class Payment {
         // JPA
     }
 
-    public static Payment create(long amount, ProviderCode provider, String payerPhone, String merchantReference) {
+    public static Payment create(long amount, ProviderCode provider, String payerPhone,
+                                 String merchantReference, Clock clock) {
         if (amount <= 0) {
             throw new BusinessException("INVALID_AMOUNT", "Le montant doit être strictement positif.");
         }
@@ -73,20 +81,20 @@ public class Payment {
         p.payerPhone = payerPhone;
         p.merchantReference = merchantReference;
         p.status = PaymentStatus.PENDING;
-        p.createdAt = Instant.now();
+        p.createdAt = clock.instant();
         p.updatedAt = p.createdAt;
         return p;
     }
 
-    public void attachProviderReference(String reference) {
+    public void attachProviderReference(String reference, Clock clock) {
         this.providerReference = reference;
-        this.updatedAt = Instant.now();
+        this.updatedAt = clock.instant();
     }
 
     /**
      * Passe le paiement à un statut final. Refuse toute transition depuis un statut déjà final.
      */
-    public void complete(PaymentStatus newStatus) {
+    public void complete(PaymentStatus newStatus, Clock clock) {
         if (!newStatus.isFinal()) {
             throw new BusinessException("INVALID_TRANSITION", "Le nouveau statut doit être SUCCESS ou FAILED.");
         }
@@ -95,7 +103,7 @@ public class Payment {
                     "Le paiement est déjà " + status + " et ne peut plus changer.");
         }
         this.status = newStatus;
-        this.updatedAt = Instant.now();
+        this.updatedAt = clock.instant();
     }
 
     public UUID getId() { return id; }

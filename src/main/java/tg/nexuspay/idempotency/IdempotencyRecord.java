@@ -7,6 +7,7 @@ import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.data.domain.Persistable;
@@ -44,11 +45,11 @@ public class IdempotencyRecord implements Persistable<String> {
         // JPA
     }
 
-    public IdempotencyRecord(String key, String requestHash, UUID paymentId) {
+    public IdempotencyRecord(String key, String requestHash, UUID paymentId, Clock clock) {
         this.key = key;
         this.requestHash = requestHash;
         this.paymentId = paymentId;
-        this.createdAt = Instant.now();
+        this.createdAt = clock.instant();
     }
 
     @PostLoad

@@ -2,6 +2,7 @@ package tg.nexuspay.webhook;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -23,13 +24,15 @@ public class WebhookService {
     private final PaymentRepository payments;
     private final AuditService audit;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     public WebhookService(WebhookProperties properties, PaymentRepository payments,
-                          AuditService audit, ObjectMapper objectMapper) {
+                          AuditService audit, ObjectMapper objectMapper, Clock clock) {
         this.properties = properties;
         this.payments = payments;
         this.audit = audit;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     /**
@@ -63,7 +66,7 @@ public class WebhookService {
                     "Le paiement est déjà " + payment.getStatus() + ".");
         }
 
-        payment.complete(notification.status());
+        payment.complete(notification.status(), clock);
         audit.record("PAYMENT_" + notification.status(), payment.getId(), "via webhook " + provider);
         return payment;
     }

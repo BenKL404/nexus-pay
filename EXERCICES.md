@@ -1,0 +1,95 @@
+# Parcours Java avancé sur Nexus Pay
+
+Le principe : chaque chantier est un vrai manque du code, pas un exercice inventé. Tu écris le code,
+je relis. Les énoncés sont dans les fichiers `.java.todo` de
+[src/test/java/tg/nexuspay/exercices/](src/test/java/tg/nexuspay/exercices/) : ils ne sont pas compilés
+tant qu'ils portent cette extension.
+
+```bash
+# démarrer un exercice
+cd src/test/java/tg/nexuspay/exercices
+mv Exercice1ClockTest.java.todo Exercice1ClockTest.java
+mv TestClock.java.todo TestClock.java
+```
+
+Le build échoue immédiatement : les tests décrivent une API qui n'existe pas encore. C'est voulu.
+Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assertions**.
+
+## Progression
+
+| # | Chantier | Notions | Lien avec la feuille de route |
+|---|---|---|---|
+| 1 | ~~Horloge injectable~~ **fait** | `java.time`, `Clock`, classe abstraite, fabrique statique, immuabilité | prérequis de « expiration des paiements PENDING » |
+| 2 | Identité des entités | contrat `equals`/`hashCode`, `instanceof` à motif, proxies Hibernate | — |
+| 3 | Erreurs typées | `sealed interface`, `switch` à motifs, exhaustivité à la compilation | — |
+| 4 | Prouver l'idempotence | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
+| 5 | Outbox + reprise | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
+| 6 | Client HTTP réel | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
+| 7 | Extensibilité | annotations, `ConstraintValidator`, `ServiceLoader`, réflexion | — |
+| 8 | Mesure | JFR, JMH, allocation, thread-safety de `MessageDigest` | « métriques Prometheus » |
+
+Tous les chantiers sont faisables : Temurin 21.0.13.1 LTS est installé dans
+`~/.jdks/jdk-21.0.13.1+2`. Builder avec :
+
+```bash
+JAVA_HOME="$HOME/.jdks/jdk-21.0.13.1+2" ./mvnw verify
+```
+
+— ou, après avoir exporté `JAVA_HOME` dans ton `~/.bashrc`, simplement `./mvnw verify`.
+
+La concurrence structurée (`StructuredTaskScope`, chantier 5) reste une API *preview* en Java 21 : elle
+demande `--enable-preview` à la compilation et à l'exécution. On verra à ce moment-là ce que ça implique.
+
+---
+
+## Exercice 1 — rendre le temps injectable — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur, après qu'il a bloqué sur l'écriture de
+> `TestClock`. L'énoncé ci-dessous est conservé ; le code est en place et les 18 tests passent.
+> Un exemple commenté du même squelette sur un autre sujet reste disponible pour s'entraîner :
+> `Thermometre.java` dans le répertoire temporaire de la session.
+
+**Le problème.** `Instant.now()` est appelé en dur à cinq endroits
+([Payment.java:76](src/main/java/tg/nexuspay/payment/Payment.java#L76), `:83`, `:98`,
+[IdempotencyRecord.java:51](src/main/java/tg/nexuspay/idempotency/IdempotencyRecord.java#L51),
+[AuditEvent.java:40](src/main/java/tg/nexuspay/audit/AuditEvent.java#L40)). Conséquence concrète : le jour
+où tu voudras implémenter « un paiement resté `PENDING` plus de 15 minutes expire », tu ne pourras pas
+l'écrire en test sans faire dormir le thread pendant un quart d'heure.
+
+**Objectif.** Plus aucun `Instant.now()` dans `src/main`. Le temps est une dépendance comme une autre.
+
+**Difficulté à affronter.** `Payment` est une entité JPA : Spring ne peut rien y injecter, puisque c'est
+Hibernate qui l'instancie. Tu as donc deux options, et il faut choisir en connaissance de cause :
+passer la `Clock` en paramètre des méthodes de domaine, ou introduire une fabrique de domaine qui, elle,
+est un bean. Les tests fournis supposent la première. Dis-moi si tu penses que la seconde est meilleure —
+l'argument existe.
+
+**Étapes.**
+1. `TestClock` (partie A du fichier) : étendre `Clock`. Lis son contrat avant d'écrire une ligne.
+2. Faire passer `Clock` dans `Payment.create`, `attachProviderReference`, `complete`.
+3. Même traitement pour `IdempotencyRecord` et `AuditEvent`.
+4. Déclarer un bean `Clock` et l'injecter dans `PaymentService`, `WebhookService`, `AuditService`.
+5. Mettre à jour les appelants existants (`PaymentTest`, `PaymentApiTest`) — le compilateur te les liste.
+
+**Ce que je regarderai en relecture.** Si `withZone` respecte son contrat ; si tu as laissé une valeur
+par défaut `Clock.systemUTC()` quelque part « au cas où » (c'est une erreur, et je t'expliquerai
+pourquoi) ; quel bean tu as déclaré et dans quelle zone.
+
+---
+
+## Exercice 2 — `equals` et `hashCode` sur une entité JPA
+
+**Le problème.** Aucune des trois entités n'a `equals`/`hashCode`. Deux instances de la même ligne en
+base sont donc considérées comme deux paiements différents.
+
+**Objectif.** Faire passer `Exercice2IdentiteTest` pour `Payment`.
+
+**Le vrai sujet.** Pas d'écrire les méthodes — ton IDE les génère en deux secondes, et sa version par
+défaut (tous les champs) échoue à trois des tests. Le sujet est de comprendre pourquoi une entité
+mutable avec identité technique a besoin d'un `equals` fondé sur l'id seul, et pourquoi
+`AuditEvent`, dont l'id est `@GeneratedValue`, est un cas franchement plus difficile — au point qu'il
+faut se demander s'il doit en avoir un du tout.
+
+**Ce que je regarderai.** `instanceof` ou `getClass()`, et si tu sais défendre ton choix face aux proxies
+Hibernate ; ce que tu as décidé pour `AuditEvent` et `IdempotencyRecord` ; si tu as pensé à
+`record` comme alternative (et pourquoi c'est impossible pour une entité JPA).

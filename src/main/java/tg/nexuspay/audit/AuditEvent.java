@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -36,8 +37,8 @@ public class AuditEvent {
         // JPA
     }
 
-    public AuditEvent(String action, UUID paymentId, String details) {
-        this.occurredAt = Instant.now();
+    public AuditEvent(String action, UUID paymentId, String details, Clock clock) {
+        this.occurredAt = clock.instant();
         this.action = action;
         this.paymentId = paymentId;
         this.details = details;

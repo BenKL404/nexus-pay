@@ -25,8 +25,8 @@ Java 21 · Spring Boot 3.5 · Spring Data JPA · PostgreSQL 16 · Flyway · JUni
 
 ```bash
 docker compose up -d          # PostgreSQL
-mvn spring-boot:run           # API sur http://localhost:8080
-mvn verify                    # tests (base H2 en mémoire)
+./mvnw spring-boot:run        # API sur http://localhost:8080
+./mvnw verify                 # tests (base H2 en mémoire)
 ```
 
 ## API

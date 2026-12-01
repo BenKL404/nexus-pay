@@ -1,0 +1,144 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Projet
+
+Nexus Pay : passerelle d'agrégation de paiements Mobile Money pour le Togo (T-Money, Flooz).
+Spring Boot 3.5 / Java 21 / PostgreSQL 16 / Flyway. Voir [README.md](README.md) pour l'API et la feuille de route.
+
+**La langue du projet est le français** : commentaires, Javadoc, noms de méthodes de test, messages d'erreur,
+documentation et messages de commit sont rédigés en français. Les identifiants de code (classes, champs,
+codes d'erreur) restent en anglais. Garder cette convention.
+
+## Commandes
+
+```bash
+docker compose up -d                        # PostgreSQL local (requis pour lancer l'app, pas pour les tests)
+./mvnw spring-boot:run                      # API sur http://localhost:8080
+./mvnw verify                               # compilation + tous les tests (~8 s à chaud)
+./mvnw test -Dtest=PaymentApiTest           # une classe de test
+./mvnw test -Dtest='PaymentApiTest#webhookRejoueEstIgnoreEtWebhookContradictoireRefuse'   # un seul test
+```
+
+**Toujours passer par `./mvnw`** : `mvn` n'est pas dans le `PATH` de cette machine. Le wrapper
+(Maven 3.9.9, `distributionType=only-script`) télécharge Maven au premier appel. Pas de linter
+configuré ; la CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) lance le même
+`./mvnw -B verify` sur Temurin 21.
+
+### JDK
+
+Le projet cible Java 21 et **le JDK 21 doit être sélectionné explicitement** : le JDK par défaut du
+système est un JDK 17 (`/usr/lib/jvm/java-17-openjdk-amd64`), qui ne peut pas compiler en `release 21`.
+Un Temurin 21.0.13.1 LTS est installé dans le `$HOME` de l'utilisateur :
+
+```bash
+JAVA_HOME="$HOME/.jdks/jdk-21.0.13.1+2" ./mvnw -B verify
+```
+
+Si l'utilisateur a exporté `JAVA_HOME` dans son `~/.bashrc`, `./mvnw` suffit. Sinon le build échoue
+avec `invalid target release: 21` — c'est un `JAVA_HOME` manquant, pas un problème de code, et la
+réponse est de préfixer la commande comme ci-dessus, **jamais** d'abaisser `<java.version>` dans le
+`pom.xml`. Les fonctionnalités de Java 21 (threads virtuels, `switch` à motifs sur types scellés,
+record patterns) sont vérifiées comme disponibles sur ce JDK.
+
+Attention en vérifiant une version de bytecode : Maven ne recompile pas si les sources n'ont pas changé,
+donc `target/classes` peut dater d'un build précédent. Passer par `clean` (`major version: 65` = Java 21).
+
+## Architecture
+
+Découpage par domaine sous `src/main/java/tg/nexuspay/` : `api/` (REST + erreurs), `payment/`,
+`idempotency/`, `provider/` (adaptateurs opérateurs), `webhook/`, `audit/`, `common/`.
+
+Deux flux seulement, et ils se rejoignent sur l'entité `Payment` :
+
+1. **Création** — `PaymentController` → `PaymentService.create` : hache la requête, insère la clé
+   d'idempotence, crée le `Payment`, appelle l'opérateur via `ProviderRegistry`, écrit l'audit. Le tout
+   dans une seule transaction (simplification assumée, voir plus bas).
+2. **Notification** — `WebhookController` → `WebhookService.handle` : vérifie la signature HMAC,
+   retrouve le paiement par `providerReference`, applique le statut final, écrit l'audit.
+
+### Invariants à ne pas casser
+
+**Idempotence.** Le mécanisme repose sur trois pièces qui doivent rester cohérentes :
+`IdempotencyRecord` implémente `Persistable<String>` avec un flag `@Transient isNew` pour que Spring Data
+fasse toujours un `INSERT` (et non un `merge`) ; `PaymentService.create` utilise `saveAndFlush` pour
+provoquer la violation de clé primaire immédiatement ; `ApiExceptionHandler` traduit la
+`DataIntegrityViolationException` qui en résulte en `409 CONCURRENT_REQUEST`. Remplacer `saveAndFlush` par
+`save`, ou retirer `Persistable`, casse silencieusement la protection contre le double débit en
+requêtes simultanées.
+
+**Signature des webhooks.** Le corps est reçu en `byte[]` brut dans `WebhookController` parce que le HMAC
+porte sur les octets exacts envoyés par l'opérateur. Ne pas remplacer ce paramètre par un DTO désérialisé :
+Jackson normaliserait le JSON et la signature ne correspondrait plus. La comparaison passe par
+`Hashing.constantTimeEquals`.
+
+**Machine à états.** Les transitions de statut vivent dans l'entité (`Payment.complete`), pas dans le
+service : `PENDING → SUCCESS/FAILED` uniquement, un statut final est définitif. `WebhookService` ajoute
+la couche idempotente par-dessus (même statut rejoué = ignoré, statut contradictoire = 409).
+
+**Audit transactionnel.** `AuditService.record` est annoté `Propagation.MANDATORY` : il *doit* être appelé
+depuis une transaction existante, sinon il lève une exception. C'est volontaire — une trace ne doit jamais
+survivre à une opération annulée.
+
+**Mutations implicites.** Les entités chargées ou créées dans une méthode `@Transactional` sont persistées
+par dirty checking : `attachProviderReference` et `complete` ne sont pas suivis d'un `save` explicite.
+
+### Erreurs HTTP
+
+Toutes les erreurs sortent au format RFC 9457 avec une propriété `code` stable. Le mapping
+`code` → statut HTTP est centralisé dans le `switch` de `ApiExceptionHandler.business`. Un nouveau code de
+`BusinessException` non listé y tombe par défaut en `422` : ajouter le cas explicitement si un autre statut
+est attendu, et vérifier que les tests d'API assertent bien sur `$.code`.
+
+### Ajouter un opérateur
+
+1. Ajouter la valeur dans l'enum `ProviderCode`.
+2. Créer un `@Component` qui implémente `PaymentProvider` — `ProviderRegistry` le découvre tout seul via
+   l'injection de `List<PaymentProvider>` et l'indexe par `code()`.
+3. Ajouter le secret dans `WebhookProperties.secretFor` (le `switch` est exhaustif sur l'enum : l'oubli est
+   une erreur de compilation) et la clé correspondante dans `application.yml` + `src/test/resources/application.yml`.
+
+Les implémentations actuelles (`MockTMoneyProvider`, `MockFloozProvider`) sont des simulateurs : elles
+renvoient une référence sans appel réseau.
+
+## Base de données et tests
+
+Le schéma est défini **uniquement** par les migrations Flyway dans
+[src/main/resources/db/migration/](src/main/resources/db/migration/) ; `ddl-auto: none` partout, y compris en
+test. Toute évolution d'entité exige une nouvelle migration `V<n>__*.sql`.
+
+Les tests exécutent ces mêmes migrations sur **H2 en mode PostgreSQL** : les migrations doivent rester
+compatibles avec les deux moteurs (d'où `GENERATED BY DEFAULT AS IDENTITY` plutôt que `BIGSERIAL`).
+Les tests d'intégration PostgreSQL via Testcontainers sont au programme mais pas encore en place.
+
+`PaymentApiTest` est un `@SpringBootTest` sans rollback ni nettoyage : la base est partagée entre les
+méthodes de test. Les tests doivent donc générer des clés d'idempotence uniques (`UUID.randomUUID()`) et
+raisonner en *variation* de compteurs (`payments.count()` avant/après) plutôt qu'en valeurs absolues.
+
+## Parcours d'apprentissage
+
+[EXERCICES.md](EXERCICES.md) décrit un parcours Java avancé adossé aux manques réels du code et à la
+feuille de route. Les énoncés vivent dans `src/test/java/tg/nexuspay/exercices/` sous l'extension
+`.java.todo`, qui les exclut de la compilation jusqu'à ce que l'utilisateur les renomme en `.java`.
+
+**L'utilisateur fait ces exercices lui-même**, sauf demande explicite de sa part. Ne pas
+implémenter à sa place le code qu'un exercice en cours demande, ni modifier les assertions des tests
+d'exercice pour les faire passer : le rôle attendu est de relire, expliquer et questionner.
+
+Le chantier 1 (horloge injectable) a été **implémenté par Claude** le 2026-12-01 sur demande
+explicite de l'utilisateur. Conséquence structurelle à connaître : aucune méthode de domaine
+n'appelle `Instant.now()`, toutes reçoivent une `Clock` en paramètre, fournie par le bean de
+[TimeConfiguration](src/main/java/tg/nexuspay/common/TimeConfiguration.java) (`Clock.systemUTC()`).
+Tout nouveau code horodatant doit suivre cette règle.
+
+## Montants
+
+Les montants sont des `long` en francs CFA (XOF), devise sans centimes. Ne jamais introduire de
+`BigDecimal` ni de division sur un montant.
+
+## Secrets
+
+Les secrets de webhook ont des valeurs par défaut de développement dans `application.yml`
+(`dev-tmoney-secret`, etc.) surchargées par les variables d'environnement `TMONEY_WEBHOOK_SECRET` /
+`FLOOZ_WEBHOOK_SECRET`. Ne pas committer de vrai secret dans ce fichier.

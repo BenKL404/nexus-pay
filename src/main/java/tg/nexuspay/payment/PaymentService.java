@@ -1,5 +1,6 @@
 package tg.nexuspay.payment;
 
+import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -20,13 +21,15 @@ public class PaymentService {
     private final IdempotencyRecordRepository idempotencyRecords;
     private final ProviderRegistry providers;
     private final AuditService audit;
+    private final Clock clock;
 
     public PaymentService(PaymentRepository payments, IdempotencyRecordRepository idempotencyRecords,
-                          ProviderRegistry providers, AuditService audit) {
+                          ProviderRegistry providers, AuditService audit, Clock clock) {
         this.payments = payments;
         this.idempotencyRecords = idempotencyRecords;
         this.providers = providers;
         this.audit = audit;
+        this.clock = clock;
     }
 
     public record CreateResult(Payment payment, boolean replayed) {
@@ -56,14 +59,15 @@ public class PaymentService {
         }
 
         Payment payment = Payment.create(request.amount(), request.provider(),
-                request.payerPhone(), request.merchantReference());
+                request.payerPhone(), request.merchantReference(), clock);
         payments.save(payment);
-        idempotencyRecords.saveAndFlush(new IdempotencyRecord(idempotencyKey, requestHash, payment.getId()));
+        idempotencyRecords.saveAndFlush(
+                new IdempotencyRecord(idempotencyKey, requestHash, payment.getId(), clock));
 
         // Simplification assumée : l'appel à l'opérateur se fait dans la transaction.
         // Étape suivante prévue : l'externaliser (outbox) pour ne pas tenir de verrou pendant un appel réseau.
         String providerReference = providers.get(payment.getProvider()).initiate(payment);
-        payment.attachProviderReference(providerReference);
+        payment.attachProviderReference(providerReference, clock);
 
         audit.record("PAYMENT_CREATED", payment.getId(),
                 "provider=" + payment.getProvider() + " amount=" + payment.getAmount() + " " + payment.getCurrency());
