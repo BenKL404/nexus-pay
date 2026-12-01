@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tg.nexuspay.api.CreatePaymentRequest;
 import tg.nexuspay.audit.AuditService;
+import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.common.Hashing;
 import tg.nexuspay.common.NotFoundException;
@@ -52,8 +53,7 @@ public class PaymentService {
         if (existing.isPresent()) {
             IdempotencyRecord record = existing.get();
             if (!record.getRequestHash().equals(requestHash)) {
-                throw new BusinessException("IDEMPOTENCY_KEY_REUSED",
-                        "Cette clé d'idempotence a déjà été utilisée pour une autre requête.");
+                throw new BusinessException(new BusinessError.IdempotencyKeyReused(idempotencyKey));
             }
             return new CreateResult(get(record.getPaymentId()), true);
         }

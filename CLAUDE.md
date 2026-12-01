@@ -86,10 +86,27 @@ par dirty checking : `attachProviderReference` et `complete` ne sont pas suivis 
 
 ### Erreurs HTTP
 
-Toutes les erreurs sortent au format RFC 9457 avec une propriété `code` stable. Le mapping
-`code` → statut HTTP est centralisé dans le `switch` de `ApiExceptionHandler.business`. Un nouveau code de
-`BusinessException` non listé y tombe par défaut en `422` : ajouter le cas explicitement si un autre statut
-est attendu, et vérifier que les tests d'API assertent bien sur `$.code`.
+Toutes les erreurs sortent au format RFC 9457 avec une propriété `code` stable.
+
+Les erreurs métier sont une hiérarchie **scellée** :
+[BusinessError](src/main/java/tg/nexuspay/common/BusinessError.java) est une `sealed interface` dont
+chaque cas est un record imbriqué portant ses données typées. `BusinessException` ne fait que la
+transporter (`new BusinessException(new BusinessError.InvalidAmount(amount))`) ; il n'y a plus de code en
+`String` au point de levée.
+
+Deux `switch` **sans `default`** consomment cette hiérarchie : `BusinessError.message()` (texte) et
+`ApiExceptionHandler.business` (statut HTTP + code). Pour ajouter une erreur : ajouter le record, puis
+suivre les erreurs de compilation `the switch expression does not cover all possible input values` —
+javac les révèle une par une. Ne jamais ajouter de `default` pour faire taire le compilateur : c'est
+précisément la garantie que ce design apporte. Ajouter aussi la ligne correspondante dans
+`Exercice3ErreursTest.contratHttp()` ; un test compare cette table aux `getPermittedSubclasses()` et
+échoue si elle est incomplète.
+
+Les codes renvoyés (`INVALID_TRANSITION`, etc.) sont des chaînes figées dans le handler, volontairement
+découplées des noms de records : renommer un record ne doit pas changer l'API des marchands.
+
+`NotFoundException` et `InvalidSignatureException` restent des exceptions distinctes, hors de la
+hiérarchie scellée.
 
 ### Ajouter un opérateur
 
@@ -137,6 +154,9 @@ demande. `Payment` et `IdempotencyRecord` ont un `equals`/`hashCode` fondé **un
 attribuée à la construction, écrit avec `instanceof` et des getters (jamais `getClass()` ni l'accès
 direct au champ de l'autre objet, à cause des proxies Hibernate). `AuditEvent`, dont l'id est
 `@GeneratedValue`, n'en a **volontairement** pas : ne pas lui en ajouter sans relire sa Javadoc.
+
+Le chantier 3 (erreurs typées) a été implémenté par Claude le 2026-12-01 sur demande ; voir la section
+« Erreurs HTTP » ci-dessus.
 
 ## Montants
 

@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tg.nexuspay.audit.AuditService;
+import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.common.Hashing;
 import tg.nexuspay.common.NotFoundException;
@@ -62,8 +63,8 @@ public class WebhookService {
         if (payment.getStatus().isFinal()) {
             log.warn("Webhook en conflit pour le paiement {} : statut actuel={}, reçu={}",
                     payment.getId(), payment.getStatus(), notification.status());
-            throw new BusinessException("WEBHOOK_STATUS_CONFLICT",
-                    "Le paiement est déjà " + payment.getStatus() + ".");
+            throw new BusinessException(
+                    new BusinessError.WebhookStatusConflict(payment.getStatus(), notification.status()));
         }
 
         payment.complete(notification.status(), clock);
@@ -75,11 +76,12 @@ public class WebhookService {
         try {
             WebhookNotification n = objectMapper.readValue(rawBody, WebhookNotification.class);
             if (n.providerReference() == null || n.status() == null) {
-                throw new BusinessException("INVALID_WEBHOOK", "providerReference et status sont obligatoires.");
+                throw new BusinessException(
+                        new BusinessError.InvalidWebhook("providerReference et status sont obligatoires."));
             }
             return n;
         } catch (IOException e) {
-            throw new BusinessException("INVALID_WEBHOOK", "Corps de notification illisible.");
+            throw new BusinessException(new BusinessError.InvalidWebhook("Corps de notification illisible."));
         }
     }
 }

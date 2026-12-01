@@ -11,6 +11,13 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import tg.nexuspay.common.BusinessError;
+import tg.nexuspay.common.BusinessError.IdempotencyKeyReused;
+import tg.nexuspay.common.BusinessError.InvalidAmount;
+import tg.nexuspay.common.BusinessError.InvalidTransition;
+import tg.nexuspay.common.BusinessError.InvalidWebhook;
+import tg.nexuspay.common.BusinessError.ProviderUnavailable;
+import tg.nexuspay.common.BusinessError.WebhookStatusConflict;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.common.NotFoundException;
 import tg.nexuspay.webhook.InvalidSignatureException;
@@ -21,14 +28,36 @@ import tg.nexuspay.webhook.InvalidSignatureException;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
+    /**
+     * Traduit chaque erreur métier en statut HTTP et en code stable.
+     * <p>
+     * <b>Pas de {@code default}</b>, et c'est tout l'intérêt : {@link BusinessError} étant scellée, le
+     * compilateur vérifie que chaque type d'erreur a reçu un statut. Ajouter une erreur sans la
+     * traiter ici est une erreur de compilation, plus un 422 silencieux.
+     * <p>
+     * Les codes renvoyés au client sont des chaînes figées, indépendantes des noms de classes Java :
+     * renommer un record ne doit pas casser l'API des marchands.
+     */
     @ExceptionHandler(BusinessException.class)
     public ProblemDetail business(BusinessException e) {
-        HttpStatus status = switch (e.getCode()) {
-            case "INVALID_TRANSITION", "WEBHOOK_STATUS_CONFLICT" -> HttpStatus.CONFLICT;
-            case "INVALID_WEBHOOK" -> HttpStatus.BAD_REQUEST;
-            default -> HttpStatus.UNPROCESSABLE_ENTITY;
+        BusinessError error = e.error();
+        return switch (error) {
+            case InvalidAmount a ->
+                    problem(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_AMOUNT", error.message());
+            case IdempotencyKeyReused k ->
+                    problem(HttpStatus.UNPROCESSABLE_ENTITY, "IDEMPOTENCY_KEY_REUSED", error.message());
+            case InvalidTransition t ->
+                    problem(HttpStatus.CONFLICT, "INVALID_TRANSITION", error.message());
+            case WebhookStatusConflict c ->
+                    problem(HttpStatus.CONFLICT, "WEBHOOK_STATUS_CONFLICT", error.message());
+            case InvalidWebhook w ->
+                    problem(HttpStatus.BAD_REQUEST, "INVALID_WEBHOOK", error.message());
+            // Avant ce chantier, ce cas tombait dans le default sans que personne l'ait décidé.
+            // 422 est conservé pour ne pas changer le comportement de l'API ; un 503 serait
+            // défendable si l'indisponibilité devient un jour temporaire (opérateur en panne).
+            case ProviderUnavailable p ->
+                    problem(HttpStatus.UNPROCESSABLE_ENTITY, "PROVIDER_UNAVAILABLE", error.message());
         };
-        return problem(status, e.getCode(), e.getMessage());
     }
 
     @ExceptionHandler(NotFoundException.class)

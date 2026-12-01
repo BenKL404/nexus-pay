@@ -21,7 +21,7 @@ Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assert
 |---|---|---|---|
 | 1 | ~~Horloge injectable~~ **fait** | `java.time`, `Clock`, classe abstraite, fabrique statique, immuabilité | prérequis de « expiration des paiements PENDING » |
 | 2 | ~~Identité des entités~~ **fait** | contrat `equals`/`hashCode`, `instanceof` à motif, proxies Hibernate | — |
-| 3 | Erreurs typées | `sealed interface`, `switch` à motifs, exhaustivité à la compilation | — |
+| 3 | ~~Erreurs typées~~ **fait** | `sealed interface`, `switch` à motifs, exhaustivité à la compilation | — |
 | 4 | Prouver l'idempotence | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
 | 5 | Outbox + reprise | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
 | 6 | Client HTTP réel | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
@@ -97,3 +97,33 @@ faut se demander s'il doit en avoir un du tout.
 **Ce que je regarderai.** `instanceof` ou `getClass()`, et si tu sais défendre ton choix face aux proxies
 Hibernate ; ce que tu as décidé pour `AuditEvent` et `IdempotencyRecord` ; si tu as pensé à
 `record` comme alternative (et pourquoi c'est impossible pour une entité JPA).
+
+---
+
+## Exercice 3 — erreurs métier typées — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur.
+
+**Le problème.** Six codes d'erreur écrits en `String` dans cinq fichiers, et un seul endroit leur
+attribuant un statut HTTP : un `switch` sur chaînes avec `default -> 422`. Une faute de frappe
+compilait et partait en 422 sans bruit. `PROVIDER_UNAVAILABLE` y tombait déjà, sans que personne ait
+jamais choisi son statut.
+
+**La solution.** [BusinessError](src/main/java/tg/nexuspay/common/BusinessError.java) : une
+`sealed interface` et six records. Deux `switch` sans `default` la consomment ; le compilateur vérifie
+qu'aucun cas n'est oublié.
+
+**Notions couvertes**, toutes dans `BusinessError.message()` :
+
+- `sealed` et la clause `permits` implicite quand les sous-types sont dans le même fichier ;
+- `switch` sur un type, sans `default`, et la vérification d'exhaustivité ;
+- record pattern : `case InvalidTransition(var from, var to)` teste le type et extrait les composantes ;
+- garde `when`, et la règle de dominance : un cas général placé avant un cas gardé du même type est
+  refusé (`this case label is dominated by a preceding case label`) ;
+- `instanceof` avec record pattern, dans `Exercice3ErreursTest` ;
+- `Class.getPermittedSubclasses()` / `isSealed()` / `isRecord()` : la réflexion sur les types scellés.
+
+**À essayer toi-même** pour sentir la garantie : ajoute un record `PaymentExpired(UUID paymentId)`
+dans `BusinessError`, compile, et suis les erreurs jusqu'à ce que ça passe. Tu devras toucher trois
+fichiers : le compilateur t'en désigne deux (`BusinessError`, `ApiExceptionHandler`), puis
+`./mvnw test` te désigne le troisième (la table de `Exercice3ErreursTest`).

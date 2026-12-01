@@ -4,6 +4,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
+import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessException;
 
 @Component
@@ -18,7 +19,7 @@ public class ProviderRegistry {
     public PaymentProvider get(ProviderCode code) {
         PaymentProvider provider = providers.get(code);
         if (provider == null) {
-            throw new BusinessException("PROVIDER_UNAVAILABLE", "Opérateur non disponible : " + code);
+            throw new BusinessException(new BusinessError.ProviderUnavailable(code));
         }
         return provider;
     }

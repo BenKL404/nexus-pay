@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
+import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.provider.ProviderCode;
 
@@ -72,7 +73,7 @@ public class Payment {
     public static Payment create(long amount, ProviderCode provider, String payerPhone,
                                  String merchantReference, Clock clock) {
         if (amount <= 0) {
-            throw new BusinessException("INVALID_AMOUNT", "Le montant doit être strictement positif.");
+            throw new BusinessException(new BusinessError.InvalidAmount(amount));
         }
         Payment p = new Payment();
         p.id = UUID.randomUUID();
@@ -97,11 +98,10 @@ public class Payment {
      */
     public void complete(PaymentStatus newStatus, Clock clock) {
         if (!newStatus.isFinal()) {
-            throw new BusinessException("INVALID_TRANSITION", "Le nouveau statut doit être SUCCESS ou FAILED.");
+            throw new BusinessException(new BusinessError.InvalidTransition(status, newStatus));
         }
         if (status.isFinal()) {
-            throw new BusinessException("INVALID_TRANSITION",
-                    "Le paiement est déjà " + status + " et ne peut plus changer.");
+            throw new BusinessException(new BusinessError.InvalidTransition(status, newStatus));
         }
         this.status = newStatus;
         this.updatedAt = clock.instant();
