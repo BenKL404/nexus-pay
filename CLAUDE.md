@@ -68,6 +68,12 @@ provoquer la violation de clé primaire immédiatement ; `ApiExceptionHandler` t
 `save`, ou retirer `Persistable`, casse silencieusement la protection contre le double débit en
 requêtes simultanées.
 
+C'est **vérifié** par [Exercice4ConcurrenceTest](src/test/java/tg/nexuspay/exercices/Exercice4ConcurrenceTest.java)
+(20 requêtes simultanées, vrai serveur HTTP). Avec `save`, statuts HTTP et contenu de la base restent
+corrects, mais l'opérateur est appelé 10 fois : seul l'espion `@MockitoSpyBean` sur le provider le
+détecte. Ne jamais affaiblir cette assertion `verify(tmoney, times(1))`. Ce test démarre son propre
+contexte Spring (port aléatoire + espion), ce qui ajoute ~3 s au build.
+
 **Signature des webhooks.** Le corps est reçu en `byte[]` brut dans `WebhookController` parce que le HMAC
 porte sur les octets exacts envoyés par l'opérateur. Ne pas remplacer ce paramètre par un DTO désérialisé :
 Jackson normaliserait le JSON et la signature ne correspondrait plus. La comparaison passe par
@@ -157,6 +163,11 @@ direct au champ de l'autre objet, à cause des proxies Hibernate). `AuditEvent`,
 
 Le chantier 3 (erreurs typées) a été implémenté par Claude le 2026-12-01 sur demande ; voir la section
 « Erreurs HTTP » ci-dessus.
+
+Le chantier 4 (concurrence) a été implémenté par Claude le 2026-12-01 sur demande. Il n'a modifié aucun
+code de production : il prouve l'idempotence existante (voir « Invariants ») et rend `TestClock` sûre
+entre threads via `AtomicReference.updateAndGet`. Un champ `volatile` seul **ne suffit pas** (vérifié :
+secondes perdues sous 10 000 threads) ; ne pas « simplifier » dans ce sens.
 
 ## Montants
 

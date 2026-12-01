@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Une horloge dont le test décide de l'heure.
@@ -20,20 +21,32 @@ import java.time.ZoneOffset;
  * </pre>
  * <p>
  * La Javadoc de {@link Clock} recommande des implémentations immuables et sûres entre threads.
- * Cette classe est délibérément mutable : c'est un double de test, utilisé dans un seul thread.
- * Le jour où une horloge devra être partagée entre plusieurs threads, le champ {@code maintenant}
- * devra devenir {@code volatile} — sinon rien ne garantit qu'un thread voie l'écriture d'un autre.
+ * Cette classe est délibérément mutable — c'est son rôle — mais elle reste sûre entre threads.
+ * <p>
+ * <b>Sûreté entre threads</b> (chantier 4). L'instant est dans une {@link AtomicReference}, et
+ * {@link #avance} passe par {@code updateAndGet}. Deux versions plus simples ont été essayées et
+ * mises en échec par {@code Exercice4HorlogePartageeTest} (10 000 threads avançant d'une seconde) :
+ * <ul>
+ *   <li>un champ ordinaire : des centaines de secondes perdues à chaque passage ;</li>
+ *   <li>un champ {@code volatile} : <em>autant</em> de secondes perdues. {@code volatile} garantit
+ *       la visibilité — une écriture est vue par les autres threads — mais pas l'atomicité.
+ *       {@code maintenant = maintenant.plus(d)} reste trois opérations : lire, calculer, écrire.
+ *       Deux threads qui lisent la même valeur écrivent le même résultat, et une avance est perdue.</li>
+ * </ul>
  */
 public final class TestClock extends Clock {
 
-    /** Pas {@code final} : c'est tout l'intérêt de la classe. */
-    private Instant maintenant;
+    /**
+     * La référence est {@code final}, son contenu change : c'est l'{@code AtomicReference} qui porte
+     * la mutation, de façon atomique.
+     */
+    private final AtomicReference<Instant> maintenant;
 
     /** {@code final} : la zone d'une horloge donnée ne change jamais. {@code withZone} en crée une autre. */
     private final ZoneId zone;
 
     private TestClock(Instant maintenant, ZoneId zone) {
-        this.maintenant = maintenant;
+        this.maintenant = new AtomicReference<>(maintenant);
         this.zone = zone;
     }
 
@@ -48,7 +61,7 @@ public final class TestClock extends Clock {
 
     @Override
     public Instant instant() {
-        return maintenant;
+        return maintenant.get();
     }
 
     @Override
@@ -62,7 +75,7 @@ public final class TestClock extends Clock {
      */
     @Override
     public Clock withZone(ZoneId autreZone) {
-        return new TestClock(maintenant, autreZone);
+        return new TestClock(maintenant.get(), autreZone);
     }
 
     /**
@@ -75,7 +88,9 @@ public final class TestClock extends Clock {
         if (duree.isNegative()) {
             throw new IllegalArgumentException("Le temps n'avance pas à reculons : " + duree);
         }
-        // Instant est immuable : plus() renvoie un nouvel objet, il faut réaffecter le champ.
-        this.maintenant = this.maintenant.plus(duree);
+        // updateAndGet lit, applique la fonction et écrit d'un seul bloc (compare-and-set en boucle) :
+        // si un autre thread a modifié la valeur entre-temps, le calcul est refait sur la nouvelle.
+        // Instant étant immuable, plus() renvoie un nouvel objet, que l'AtomicReference installe.
+        maintenant.updateAndGet(t -> t.plus(duree));
     }
 }

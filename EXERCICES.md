@@ -22,7 +22,7 @@ Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assert
 | 1 | ~~Horloge injectable~~ **fait** | `java.time`, `Clock`, classe abstraite, fabrique statique, immuabilité | prérequis de « expiration des paiements PENDING » |
 | 2 | ~~Identité des entités~~ **fait** | contrat `equals`/`hashCode`, `instanceof` à motif, proxies Hibernate | — |
 | 3 | ~~Erreurs typées~~ **fait** | `sealed interface`, `switch` à motifs, exhaustivité à la compilation | — |
-| 4 | Prouver l'idempotence | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
+| 4 | ~~Prouver l'idempotence~~ **fait** | `ExecutorService`, `CountDownLatch`, modèle mémoire Java | — |
 | 5 | Outbox + reprise | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
 | 6 | Client HTTP réel | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
 | 7 | Extensibilité | annotations, `ConstraintValidator`, `ServiceLoader`, réflexion | — |
@@ -127,3 +127,38 @@ qu'aucun cas n'est oublié.
 dans `BusinessError`, compile, et suis les erreurs jusqu'à ce que ça passe. Tu devras toucher trois
 fichiers : le compilateur t'en désigne deux (`BusinessError`, `ApiExceptionHandler`), puis
 `./mvnw test` te désigne le troisième (la table de `Exercice3ErreursTest`).
+
+---
+
+## Exercice 4 — prouver l'idempotence sous concurrence — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur. Aucun code de production modifié.
+
+**Le problème.** Le README affirmait que deux requêtes simultanées avec la même clé ne créent qu'un
+paiement. Aucun test n'envoyait jamais deux requêtes en même temps.
+
+**Ce que montrent les tests.**
+
+| Situation | Résultat observé |
+|---|---|
+| 20 requêtes, même clé | `{201=1, 200=10, 409=9}`, 1 paiement, **1** appel opérateur — stable sur 8 passages |
+| Idem, `saveAndFlush` remplacé par `save` | mêmes statuts, 1 paiement, mais **10** appels opérateur |
+| 10 000 threads avancent une `TestClock` à champ simple | 3 à 621 secondes perdues, 5 échecs sur 5 |
+| Idem avec `volatile` | toujours des secondes perdues, 5 échecs sur 5 |
+| Idem avec `AtomicReference.updateAndGet` | 10 000 / 10 000, 5 succès sur 5 |
+
+**Notions couvertes.**
+
+- `Executors.newVirtualThreadPerTaskExecutor()` et le `try`-with-resources qui attend la fin des tâches ;
+- `CountDownLatch` comme ligne de départ : sans elle, des tâches lancées en boucle ne sont pas
+  simultanées et le test ne prouve rien ;
+- `Future.get()`, qui relance dans le thread du test l'exception d'une tâche ;
+- **visibilité contre atomicité** : `volatile` rend une écriture visible, il ne rend pas
+  « lire-calculer-écrire » indivisible. `AtomicReference.updateAndGet` le fait, par
+  compare-and-set en boucle ;
+- choisir l'assertion qui détecte le vrai dommage : ici le nombre d'appels à l'opérateur, pas le
+  nombre de lignes en base.
+
+**À essayer toi-même.** Dans `Exercice4ConcurrenceTest`, retire les deux `CountDownLatch` (envoie
+chaque requête dès que sa tâche démarre) et regarde la répartition des statuts dans la sortie : combien
+de 409 reste-t-il ? Ce que ça dit de la fiabilité d'un test de concurrence sans ligne de départ.
