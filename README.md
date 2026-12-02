@@ -41,6 +41,8 @@ Le tableau de bord **Nexus Pay** est provisionné dans Grafana : paiements par m
 
 ## API
 
+> **Intégrateurs** : le guide complet (idempotence, suivi d'un paiement, erreurs, recommandations, tests en local) est dans [docs/INTEGRATION.md](docs/INTEGRATION.md).
+
 ### Créer un paiement
 
 ```bash

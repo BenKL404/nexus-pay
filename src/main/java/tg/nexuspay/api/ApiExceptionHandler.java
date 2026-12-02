@@ -1,6 +1,9 @@
 package tg.nexuspay.api;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import jakarta.validation.ConstraintViolationException;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.validation.method.ParameterErrors;
 import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessError.IdempotencyKeyReused;
 import tg.nexuspay.common.BusinessError.InvalidAmount;
@@ -131,9 +135,45 @@ public class ApiExceptionHandler {
         return problem(HttpStatus.BAD_REQUEST, "MISSING_HEADER", "En-tête obligatoire manquant : " + e.getHeaderName());
     }
 
+    /**
+     * Corps JSON inexploitable. Quand Jackson sait quel champ pose problème (opérateur inconnu, montant
+     * décimal, texte à la place d'un nombre…), le message le nomme et dit ce qui est attendu ; sinon
+     * (JSON tronqué, syntaxe invalide), message générique.
+     * <p>
+     * La valeur reçue n'est jamais recopiée : elle pourrait être une donnée personnelle.
+     */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ProblemDetail unreadable(HttpMessageNotReadableException e) {
+        if (e.getMostSpecificCause() instanceof MismatchedInputException m && !m.getPath().isEmpty()) {
+            String champ = m.getPath().stream()
+                    .map(JsonMappingException.Reference::getFieldName)
+                    .filter(java.util.Objects::nonNull)
+                    .reduce((a, b) -> a + "." + b)
+                    .orElse("corps");
+            return problem(HttpStatus.BAD_REQUEST, "MALFORMED_JSON", champ + " " + attendu(m.getTargetType()));
+        }
         return problem(HttpStatus.BAD_REQUEST, "MALFORMED_JSON", "Corps de requête illisible.");
+    }
+
+    private static String attendu(Class<?> type) {
+        if (type == null) {
+            return "a une valeur invalide";
+        }
+        if (type.isEnum()) {
+            return "doit valoir " + String.join(" ou ",
+                    Arrays.stream(type.getEnumConstants()).map(Object::toString).toList());
+        }
+        if (type == Long.class || type == long.class || type == Integer.class || type == int.class) {
+            return "doit être un nombre entier";
+        }
+        return "a une valeur invalide";
+    }
+
+    /** Paramètre de chemin mal formé, par exemple un identifiant de paiement qui n'est pas un UUID. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ProblemDetail invalidPathParameter(MethodArgumentTypeMismatchException e) {
+        String attenduType = e.getRequiredType() == java.util.UUID.class ? "un identifiant UUID" : "une valeur valide";
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", e.getName() + " doit être " + attenduType);
     }
 
     /**
