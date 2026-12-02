@@ -24,7 +24,7 @@ import tg.nexuspay.payment.PaymentRepository;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-class PaymentApiTest {
+public class PaymentApiTest {
 
     private static final String TMONEY_SECRET = "test-tmoney-secret";
 

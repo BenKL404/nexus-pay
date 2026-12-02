@@ -40,7 +40,12 @@ nexuspay:
       deadline: PT10S
 
 management:
+  # Supervision sur un port à part, jamais publié vers Internet : /actuator/prometheus expose les volumes
+  # de paiements. Sur le port de l'API (8080), /actuator n'existe plus. Le pare-feu ou l'orchestrateur ne
+  # doit ouvrir 8081 qu'au réseau interne (Prometheus, sondes de santé).
+  server:
+    port: ${MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus

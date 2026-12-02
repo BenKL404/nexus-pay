@@ -6,6 +6,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+import tg.nexuspay.webhook.WebhookService;
 
 /**
  * Lance le dispatcher à intervalle régulier.
@@ -26,11 +27,18 @@ public class OutboxScheduling {
     private static final Logger log = LoggerFactory.getLogger(OutboxScheduling.class);
 
     private final OutboxDispatcher dispatcher;
+    private final WebhookService webhooks;
 
-    public OutboxScheduling(OutboxDispatcher dispatcher) {
+    public OutboxScheduling(OutboxDispatcher dispatcher, WebhookService webhooks) {
         this.dispatcher = dispatcher;
+        this.webhooks = webhooks;
     }
 
+    /**
+     * Deux étapes, dans cet ordre : le dispatcher enregistre des références opérateur, puis la
+     * réconciliation applique les webhooks arrivés avant elles. Chacune est protégée séparément : la panne
+     * de l'une ne doit pas empêcher l'autre.
+     */
     @Scheduled(fixedDelayString = "${nexuspay.outbox.poll-interval:PT1S}")
     public void run() {
         try {
@@ -39,6 +47,11 @@ public class OutboxScheduling {
             // Une exception non rattrapée est journalisée par Spring et le planificateur continue,
             // mais on préfère un message qui dit de quoi il s'agit.
             log.error("Passage du dispatcher d'outbox en échec", e);
+        }
+        try {
+            webhooks.reconcilierAnticipes();
+        } catch (RuntimeException e) {
+            log.error("Réconciliation des webhooks anticipés en échec", e);
         }
     }
 }

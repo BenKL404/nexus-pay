@@ -1,5 +1,7 @@
 package tg.nexuspay.api;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -27,10 +29,12 @@ public class PaymentController {
 
     private final PaymentService paymentService;
     private final AuditEventRepository auditEvents;
+    private final MeterRegistry metrics;
 
-    public PaymentController(PaymentService paymentService, AuditEventRepository auditEvents) {
+    public PaymentController(PaymentService paymentService, AuditEventRepository auditEvents, MeterRegistry metrics) {
         this.paymentService = paymentService;
         this.auditEvents = auditEvents;
+        this.metrics = metrics;
     }
 
     /**
@@ -45,6 +49,18 @@ public class PaymentController {
         if (result.replayed()) {
             return ResponseEntity.ok().header(REPLAYED_HEADER, "true").body(body);
         }
+        // Compté ici et non dans PaymentService : quand create() rend la main, la transaction est
+        // validée. Compter à l'intérieur compterait aussi les créations ensuite annulées par un rollback.
+        // Un rejeu n'est pas une création et n'est pas compté.
+        // Nom : « nexuspay.payments », publié « nexuspay_payments_total ». Ne pas l'appeler
+        // « nexuspay.payments.created » : Prometheus réserve le suffixe _created (date de création de
+        // chaque compteur) et Micrometer le retire du nom — vérifié, on obtenait le même nom publié, mais
+        // un code qui annonce un nom qui n'existe pas trompe le lecteur.
+        Counter.builder("nexuspay.payments")
+                .description("Paiements créés (hors rejeux idempotents)")
+                .tag("provider", body.provider().name())
+                .register(metrics)
+                .increment();
         return ResponseEntity.created(URI.create("/api/v1/payments/" + body.id())).body(body);
     }
 

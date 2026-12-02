@@ -25,10 +25,14 @@ Java 21 · Spring Boot 3.5 · Spring Data JPA · PostgreSQL 16 · Flyway · JUni
 ## Démarrer
 
 ```bash
-docker compose up -d          # PostgreSQL
-./mvnw spring-boot:run        # API sur http://localhost:8080
-./mvnw verify                 # tests (base H2 en mémoire)
+docker compose up -d          # PostgreSQL, Prometheus (localhost:9090), Grafana (localhost:3000)
+./mvnw spring-boot:run        # API sur http://localhost:8080, supervision sur http://localhost:8081
+./mvnw verify                 # tests : H2 en mémoire, plus PostgreSQL 16 via Docker (ignorés sans Docker)
 ```
+
+Si le port 5432 est déjà pris : `NEXUSPAY_DB_PORT=5434 docker compose up -d`, puis lancer l'application avec `DB_URL=jdbc:postgresql://localhost:5434/nexuspay`.
+
+Le tableau de bord **Nexus Pay** est provisionné dans Grafana : paiements par minute, résultats de l'outbox, latence et taux d'échec des opérateurs, arriéré, webhooks en attente.
 
 ## API
 
@@ -63,6 +67,8 @@ X-NexusPay-Signature: <hex HMAC-SHA256 du corps avec le secret de l'opérateur>
 {"providerReference": "TM-…", "status": "SUCCESS"}
 ```
 
+`200` avec le paiement mis à jour. `202 Accepted` si la référence n'est pas encore connue (l'opérateur a notifié avant que Nexus Pay ait enregistré sa réponse) : la notification est conservée et appliquée automatiquement dès que la référence apparaît. Dans les deux cas, inutile de relancer.
+
 ## Architecture
 
 ```
@@ -85,5 +91,5 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 - [ ] Expiration des paiements restés `PENDING`
 - [ ] Rapprochement quotidien avec les relevés des opérateurs
 - [~] Clients HTTP T-Money / Flooz : client générique prêt (délais, annulation, classement des erreurs, clé d'idempotence), activable par `TMONEY_MODE=http` / `FLOOZ_MODE=http`. Format des messages à adapter à la documentation sandbox, pas encore disponible
-- [ ] Tests d'intégration PostgreSQL avec Testcontainers
-- [ ] Supervision : métriques Prometheus et tableau de bord Grafana
+- [x] Tests d'intégration PostgreSQL avec Testcontainers
+- [x] Supervision : métriques Prometheus sur un port dédié (8081) et tableau de bord Grafana provisionné

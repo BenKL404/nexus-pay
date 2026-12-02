@@ -1,3 +1,9 @@
+# Environnement local : base de données et supervision.
+# L'application tourne sur la machine hôte (./mvnw spring-boot:run) ; Prometheus la lit sur son port de
+# supervision (8081) via host.docker.internal.
+#
+# Ports publiés sur 127.0.0.1 uniquement : rien n'est exposé au réseau local.
+# Port PostgreSQL configurable si 5432 est déjà pris : NEXUSPAY_DB_PORT=5434 docker compose up -d
 services:
   postgres:
     image: postgres:16
@@ -6,9 +12,37 @@ services:
       POSTGRES_USER: nexuspay
       POSTGRES_PASSWORD: nexuspay
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${NEXUSPAY_DB_PORT:-5432}:5432"
     volumes:
       - nexuspay-data:/var/lib/postgresql/data
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./supervision/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    extra_hosts:
+      # Sous Linux, host.docker.internal n'existe pas par défaut : on le fait pointer vers l'hôte.
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      # Usage local uniquement : consultation sans compte, administration avec admin / admin.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./supervision/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./supervision/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    ports:
+      - "127.0.0.1:3000:3000"
 
 volumes:
   nexuspay-data:

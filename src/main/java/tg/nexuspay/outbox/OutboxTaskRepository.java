@@ -22,6 +22,20 @@ import org.springframework.data.jpa.repository.Query;
  */
 public interface OutboxTaskRepository extends JpaRepository<OutboxTask, UUID> {
 
+    /** Tâches non terminées (en attente ou en cours) : l'arriéré de l'outbox. */
+    @Query("""
+            select count(t) from OutboxTask t
+             where t.status in (tg.nexuspay.outbox.OutboxStatus.PENDING, tg.nexuspay.outbox.OutboxStatus.IN_PROGRESS)
+            """)
+    long countBacklog();
+
+    /** Date de création de la plus ancienne tâche non terminée, ou {@code null} s'il n'y en a pas. */
+    @Query("""
+            select min(t.createdAt) from OutboxTask t
+             where t.status in (tg.nexuspay.outbox.OutboxStatus.PENDING, tg.nexuspay.outbox.OutboxStatus.IN_PROGRESS)
+            """)
+    Instant oldestBacklogCreatedAt();
+
     /** Tâches à traiter maintenant : en attente et échues, ou en cours avec un bail expiré. */
     @Query("""
             select t.paymentId from OutboxTask t

@@ -1,5 +1,8 @@
 package tg.nexuspay.outbox;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -91,9 +94,11 @@ public class OutboxDispatcher {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final OutboxProperties properties;
+    private final MeterRegistry metrics;
 
     public OutboxDispatcher(OutboxTaskRepository tasks, PaymentRepository payments, ProviderRegistry providers,
-                            AuditService audit, TransactionTemplate tx, Clock clock, OutboxProperties properties) {
+                            AuditService audit, TransactionTemplate tx, Clock clock, OutboxProperties properties,
+                            MeterRegistry metrics) {
         this.tasks = tasks;
         this.payments = payments;
         this.providers = providers;
@@ -101,6 +106,7 @@ public class OutboxDispatcher {
         this.tx = tx;
         this.clock = clock;
         this.properties = properties;
+        this.metrics = metrics;
     }
 
     /**
@@ -135,9 +141,33 @@ public class OutboxDispatcher {
 
         List<Outcome> resultats = new ArrayList<>(futurs.size());
         for (int i = 0; i < futurs.size(); i++) {
-            resultats.add(resultat(due.get(i), futurs.get(i)));
+            Outcome o = resultat(due.get(i), futurs.get(i));
+            resultats.add(o);
+            Counter.builder("nexuspay.outbox.outcomes")
+                    .description("Résultats des tentatives d'initiation, par type")
+                    .tag("outcome", etiquette(o))
+                    .register(metrics)
+                    .increment();
         }
         return resultats;
+    }
+
+    /**
+     * Étiquette de métrique d'un résultat. {@code switch} sans {@code default} sur l'interface scellée :
+     * ajouter un type de résultat sans lui donner d'étiquette ne compile pas (chantier 3).
+     * <p>
+     * L'étiquette est une valeur <b>fixe</b>, jamais l'id du paiement : chaque valeur distincte d'une
+     * étiquette crée une série temporelle chez Prometheus. Un id par paiement en créerait des millions.
+     */
+    static String etiquette(Outcome o) {
+        return switch (o) {
+            case Outcome.Initiated i -> "initiated";
+            case Outcome.RetryScheduled r -> "retry_scheduled";
+            case Outcome.Abandoned a -> "abandoned";
+            case Outcome.NotClaimed n -> "not_claimed";
+            case Outcome.Superseded s -> "superseded";
+            case Outcome.Crashed c -> "crashed";
+        };
     }
 
     private static Outcome resultat(UUID id, Future<Outcome> futur) {
@@ -166,11 +196,16 @@ public class OutboxDispatcher {
                 return new Outcome.NotClaimed(id);
             }
 
-            // 2. Appel réseau, HORS de toute transaction.
+            // 2. Appel réseau, HORS de toute transaction. Chronométré : c'est la latence de l'opérateur.
             String reference;
+            Timer.Sample chrono = Timer.start(metrics);
+            String operateur = claim.payment().getProvider().name();
             try {
                 reference = providers.get(claim.payment().getProvider()).initiate(claim.payment());
+                chrono.stop(appelsOperateur(operateur, "success"));
             } catch (RuntimeException e) {
+                chrono.stop(appelsOperateur(operateur,
+                        e instanceof ProviderException.Rejected ? "rejected" : "failure"));
                 return tx.execute(s -> onFailure(id, claim.attempt(), e));
             }
 
@@ -180,6 +215,14 @@ public class OutboxDispatcher {
             log.error("Tâche d'outbox {} : erreur inattendue, reprise à l'expiration du bail", id, e);
             return new Outcome.Crashed(id, e.toString());
         }
+    }
+
+    private Timer appelsOperateur(String operateur, String resultat) {
+        return Timer.builder("nexuspay.provider.calls")
+                .description("Durée des appels d'initiation à l'opérateur")
+                .tag("provider", operateur)
+                .tag("result", resultat)
+                .register(metrics);
     }
 
     private Outcome onSuccess(UUID id, int attempt, String reference) {

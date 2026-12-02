@@ -26,7 +26,7 @@ Tu as fini quand `./mvnw verify` est vert **sans que tu aies modifié les assert
 | 5 | ~~Outbox + reprise~~ **fait** | `java.util.concurrent`, backoff, threads virtuels, `StructuredTaskScope` | « pattern outbox » |
 | 6 | ~~Client HTTP réel~~ **fait** (format provisoire) | `java.net.http.HttpClient`, `CompletableFuture`, timeouts | « clients T-Money / Flooz » |
 | 7 | ~~Extensibilité~~ **fait** (annotations, réflexion, `ConstraintValidator`) | annotations, `ConstraintValidator`, `ServiceLoader`, réflexion | — |
-| 8 | Mesure | JFR, JMH, allocation, thread-safety de `MessageDigest` | « métriques Prometheus » |
+| 8 | ~~Mesure~~ **fait** | JFR, JMH, allocation, thread-safety de `MessageDigest` | « métriques Prometheus » |
 
 Tous les chantiers sont faisables : Temurin 21.0.13.1 LTS est installé dans
 `~/.jdks/jdk-21.0.13.1+2`. Builder avec :
@@ -339,3 +339,96 @@ Pourquoi ce record et pas `CreatePaymentRequest` : `WebhookNotification` n'est c
 jamais par `new` dans le code. Ajouter un composant à `CreatePaymentRequest` changerait son constructeur,
 et une dizaine de tests ne compileraient plus — tu verrais des erreurs de compilation, pas le garde-fou.
 (C'était ma première proposition ; je l'ai vérifiée avant de te l'envoyer, et elle ne marchait pas.)
+
+---
+
+## Exercice 8 — mesurer — TERMINÉ
+
+> Réalisé le 2026-12-01 à la demande de l'utilisateur.
+
+Trois questions, trois mesures, et à chaque fois le résultat a décidé du code — y compris pour n'en
+écrire aucun.
+
+### Métriques Prometheus
+
+Paiements créés, résultats de l'outbox, latence des opérateurs, arriéré et âge de la plus ancienne tâche,
+sur `/actuator/prometheus`. Détail dans CLAUDE.md.
+
+**Deux surprises en chemin :**
+
+- **La configuration de production n'était chargée par aucun test**, depuis le premier commit. Le
+  fichier de test s'appelait `application.yml` comme celui de production, et Spring ne charge que le
+  premier trouvé sur le classpath. Mesuré par une sonde : `spring.application.name`, `nexuspay.outbox.lease`,
+  l'exposition des métriques… tous `null` en test. Corrigé en renommant le fichier de test en
+  `application.properties` (chargé *en plus*, et prioritaire). Tous les tests passent avec la vraie
+  configuration chargée.
+- Un compteur nommé `nexuspay.payments.created` est publié `nexuspay_payments_total` : Prometheus
+  réserve le suffixe `_created`.
+
+**Notions** : `MeterRegistry`, compteur / timer / jauge, `MeterBinder`, la référence **faible** que garde
+une jauge, la cardinalité des étiquettes, `@AutoConfigureObservability`, la précédence
+`.properties` / `.yml`.
+
+### Threads virtuels épinglés ? Non (mesuré)
+
+| Mesure | Résultat |
+|---|---|
+| Témoin : `sleep(50)` dans un `synchronized`, JFR seuil 20 ms | 1 événement — l'instrument fonctionne |
+| Même témoin avec `-Djdk.tracePinnedThreads` | **rien affiché** : la sortie est perdue sous Surefire |
+| Témoin `sleep(1)`, JFR seuil 0 ms | 1 événement — le seuil à 0 est bien appliqué |
+| Nos tests concurrents, JFR seuil 0 ms | **100** threads virtuels démarrés, **0** épinglage |
+
+Leçon : un zéro ne vaut que si l'instrument sait voir quelque chose. Sans les témoins, j'aurais conclu
+deux fois à tort — d'abord sur un `grep` qui trouvait « pinned » dans le nom d'une option recopiée par
+Surefire, puis avec un outil (`tracePinnedThreads`) dont la sortie n'arrivait nulle part.
+
+### `MessageDigest` : partager ? Non. Mettre en cache ? Inutile (mesuré)
+
+- **Partager une instance** : `Exercice8HachageTest` (20 000 empreintes en parallèle) **plante** à chaque
+  passage avec un `MessageDigest` statique — `ArrayIndexOutOfBoundsException` dans le tampon interne.
+  Pire que de mauvaises empreintes.
+- **Coût d'une instance neuve**, mesuré avec JMH (`HashingBenchmark`) :
+
+| | Instance neuve | Réutilisée |
+|---|---|---|
+| SHA-256 | 150 ns | 124 ns |
+| HMAC-SHA256 | 832 ns | 268 ns |
+
+  Moins d'une demi-microseconde par requête, quand une requête coûte des millisecondes. Décision : ne rien
+  changer, et l'écrire dans la Javadoc de `Hashing`.
+
+**Notions** : pourquoi JMH plutôt que `System.nanoTime()` en boucle (élimination du code mort,
+préchauffage du JIT), `@State(Scope.Thread)`, renvoyer le résultat d'un benchmark ; lire un résultat en
+le rapportant au coût total d'une requête.
+
+**Ce qui n'a pas été fait** : le tableau de bord Grafana (rien ici pour vérifier qu'il s'affiche
+correctement) ; une mesure d'épinglage avec le pilote PostgreSQL réel (pas de base PostgreSQL disponible
+pendant ce chantier).
+
+**À essayer toi-même** (vérifié). Dans `Hashing.sha256Hex`, remplace l'instance créée à chaque appel par
+un `MessageDigest` `static final` partagé, puis lance `./mvnw test -Dtest=Exercice8HachageTest`. Le test
+échoue — mais regarde le décompte : `Failures` ou `Errors` ? Que t'apprend la différence sur ce qui s'est
+passé dans les threads ?
+
+---
+
+## Corrections après le parcours
+
+> Faites le 2026-12-02 à la demande de l'utilisateur : les quatre limites signalées pendant les chantiers.
+
+| Limite | Correction | Ce que la vérification a appris |
+|---|---|---|
+| Métriques lisibles par tous sur le port de l'API | Supervision sur un port séparé (8081) | La 1re version du test fixait elle-même ce port : elle serait restée verte si la production le perdait |
+| Tests seulement sur H2 | Tests critiques rejoués sur PostgreSQL 16 (Testcontainers), par héritage | **Tous ignorés, build vert** : Testcontainers 1.21.3 est refusé par Docker 29. Corrigé en 1.21.4 ; un garde-fou vérifie qu'on tourne bien sur PostgreSQL |
+| Webhook reçu avant la référence → 404, notification perdue | Mise de côté (`202`) puis réconciliation par balayage | Sur PostgreSQL, une violation de contrainte invalide toute la transaction : on lit avant d'insérer |
+| Pas de tableau de bord | Prometheus + Grafana provisionnés dans `docker-compose` | Le panneau « taux d'échec » affichait « No data » **quand tout allait bien** ; corrigé, puis vérifié avec de vraies pannes |
+
+**Notions nouvelles** : `management.server.port` et `@LocalManagementPort` ; Testcontainers,
+`@ServiceConnection`, `@ImportTestcontainers` ; méthodes `@Test default` dans une interface ; inbox de
+messages et réconciliation ; `rate()` et les séries absentes en PromQL (`or … * 0`) ; provisionnement Grafana.
+
+**À essayer toi-même.** Lance la pile (`docker compose up -d`, voir README) et l'application, ouvre
+`http://localhost:3000`, puis relance l'application avec `TMONEY_MODE=http` et
+`TMONEY_BASE_URL=http://127.0.0.1:9` (un port où rien n'écoute). Crée quelques paiements T-Money et regarde,
+panneau par panneau, comment une panne d'opérateur se voit : dans quel ordre les indicateurs réagissent-ils ?
+

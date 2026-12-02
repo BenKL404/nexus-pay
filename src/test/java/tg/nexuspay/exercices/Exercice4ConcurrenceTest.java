@@ -51,7 +51,7 @@ import tg.nexuspay.provider.MockTMoneyProvider;
  * <em>toutes</em> les tâches échues de la base, y compris celles laissées par d'autres tests.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class Exercice4ConcurrenceTest {
+public class Exercice4ConcurrenceTest {
 
     private static final int REQUETES = 20;
 

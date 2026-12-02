@@ -52,7 +52,7 @@ import tg.nexuspay.provider.ProviderCode;
  * test ne regarde donc que les résultats et les appels concernant <em>son</em> paiement.
  */
 @SpringBootTest
-class Exercice5OutboxTest {
+public class Exercice5OutboxTest {
 
     private static final TestClock HORLOGE = TestClock.at(Instant.parse("2027-01-01T00:00:00Z"));
     private static final String PANNE = "java.lang.IllegalStateException: opérateur indisponible";

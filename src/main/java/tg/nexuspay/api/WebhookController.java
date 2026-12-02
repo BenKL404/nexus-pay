@@ -1,6 +1,7 @@
 package tg.nexuspay.api;
 
 import java.util.Locale;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -25,12 +26,19 @@ public class WebhookController {
 
     /**
      * Le corps est lu en octets bruts : la signature porte sur les octets exacts envoyés par l'opérateur.
+     * <p>
+     * {@code 200} avec le paiement si le statut a été appliqué ; {@code 202 Accepted} si la référence n'est
+     * pas encore connue et que la notification a été mise de côté. Dans les deux cas, l'opérateur n'a pas à
+     * relancer.
      */
     @PostMapping("/{provider}")
-    public PaymentResponse receive(@PathVariable String provider,
-                                   @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
-                                   @RequestBody byte[] rawBody) {
-        return PaymentResponse.from(webhookService.handle(parse(provider), rawBody, signature));
+    public ResponseEntity<PaymentResponse> receive(@PathVariable String provider,
+                                                   @RequestHeader(value = SIGNATURE_HEADER, required = false) String signature,
+                                                   @RequestBody byte[] rawBody) {
+        return switch (webhookService.handle(parse(provider), rawBody, signature)) {
+            case WebhookService.Resultat.Applique a -> ResponseEntity.ok(PaymentResponse.from(a.payment()));
+            case WebhookService.Resultat.MiseDeCote m -> ResponseEntity.accepted().build();
+        };
     }
 
     private ProviderCode parse(String provider) {
