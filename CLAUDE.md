@@ -345,14 +345,23 @@ port (sinon il passerait même si la configuration de production perdait la sép
 | `nexuspay_provider_calls_seconds` | timer | `provider`, `result` | autour de l'appel opérateur |
 | `nexuspay_outbox_backlog` | jauge | — | `OutboxMetrics` |
 | `nexuspay_outbox_oldest_age_seconds` | jauge | — | `OutboxMetrics` ; le meilleur signal d'alerte |
+| `nexuspay_payments_amount_xof` | histogramme | `provider` | `PaymentMetrics.cree` : volume, montant moyen et médian |
+| `nexuspay_payments_completed_total` | compteur | `provider`, `status`, `origin` | `PaymentMetrics.termine`, **après commit** (`afterCommit`) |
+| `nexuspay_payments_awaiting_customer` | jauge | `provider` | `PaymentMetrics` ; transmis, en attente de validation du client (index `V4`) |
 | `nexuspay_webhook_inbox` | jauge | — | `WebhookInboxMetrics` ; webhooks en attente de leur référence |
 | `nexuspay_webhook_inbox_oldest_age_seconds` | jauge | — | `WebhookInboxMetrics` ; référence jamais apparue si elle grandit |
 
 **Grafana** : `docker compose up -d` démarre Prometheus (qui lit `host.docker.internal:8081`) et Grafana
 (`http://localhost:3000`, consultation sans compte, admin/admin). Le tableau de bord est **provisionné**
 depuis [supervision/grafana/dashboards/nexus-pay.json](supervision/grafana/dashboards/nexus-pay.json) :
-modifier ce fichier, pas l'interface (`allowUiUpdates: false`). Les panneaux de débit utilisent `rate()` :
+modifier ce fichier, pas l'interface (`allowUiUpdates: false`). Il exploite aussi les métriques fournies
+d'office par Spring Boot (requêtes HTTP, pool Hikari, JVM, journaux, tâche de fond). Chaque série doit avoir
+un `legendFormat` : sans lui, les règles de couleur et de nom (`byName`) ne s'appliquent pas. Les panneaux de débit utilisent `rate()` :
 des compteurs déjà remplis au premier relevé de Prometheus y apparaissent à 0, c'est normal.
+
+Histogrammes publiés pour `nexuspay.provider.calls`, `nexuspay.payments.amount` et `http.server.requests`
+(percentiles dans Grafana) : le garde-fou de confidentialité ignore leurs étiquettes `le` / `quantile`,
+dont les valeurs (« 0.01258291 ») ressembleraient sinon à des numéros.
 
 Règles : jamais d'identifiant ni de numéro en étiquette (cardinalité et confidentialité, vérifié par
 `Exercice8MetriquesTest`) ; compter **après** le commit ; une jauge renvoie `NaN` au lieu de lever. Piège :

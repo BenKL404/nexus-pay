@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tg.nexuspay.audit.AuditEvent;
 import tg.nexuspay.audit.AuditEventRepository;
+import tg.nexuspay.payment.PaymentMetrics;
 import tg.nexuspay.payment.PaymentService;
 
 @RestController
@@ -30,11 +31,14 @@ public class PaymentController {
     private final PaymentService paymentService;
     private final AuditEventRepository auditEvents;
     private final MeterRegistry metrics;
+    private final PaymentMetrics paymentMetrics;
 
-    public PaymentController(PaymentService paymentService, AuditEventRepository auditEvents, MeterRegistry metrics) {
+    public PaymentController(PaymentService paymentService, AuditEventRepository auditEvents, MeterRegistry metrics,
+                             PaymentMetrics paymentMetrics) {
         this.paymentService = paymentService;
         this.auditEvents = auditEvents;
         this.metrics = metrics;
+        this.paymentMetrics = paymentMetrics;
     }
 
     /**
@@ -61,6 +65,7 @@ public class PaymentController {
                 .tag("provider", body.provider().name())
                 .register(metrics)
                 .increment();
+        paymentMetrics.cree(body.provider(), body.amount());
         return ResponseEntity.created(URI.create("/api/v1/payments/" + body.id())).body(body);
     }
 
