@@ -15,6 +15,7 @@ import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.common.Hashing;
 import tg.nexuspay.payment.Payment;
+import tg.nexuspay.payment.PaymentMetrics;
 import tg.nexuspay.payment.PaymentRepository;
 import tg.nexuspay.payment.PaymentStatus;
 import tg.nexuspay.provider.ProviderCode;
@@ -32,10 +33,11 @@ public class WebhookService {
     private final Clock clock;
     private final WebhookInbox inbox;
     private final TransactionTemplate tx;
+    private final PaymentMetrics metriques;
 
     public WebhookService(WebhookProperties properties, PaymentRepository payments,
                           AuditService audit, ObjectMapper objectMapper, Clock clock,
-                          WebhookInbox inbox, TransactionTemplate tx) {
+                          WebhookInbox inbox, TransactionTemplate tx, PaymentMetrics metriques) {
         this.properties = properties;
         this.payments = payments;
         this.audit = audit;
@@ -43,6 +45,7 @@ public class WebhookService {
         this.clock = clock;
         this.inbox = inbox;
         this.tx = tx;
+        this.metriques = metriques;
     }
 
     /** Ce qu'il est advenu d'une notification. */
@@ -95,6 +98,7 @@ public class WebhookService {
 
         payment.complete(notification.status(), clock);
         audit.record("PAYMENT_" + notification.status(), payment.getId(), "via webhook " + provider);
+        metriques.termine(provider, notification.status(), PaymentMetrics.Origine.WEBHOOK);
         return new Resultat.Applique(payment);
     }
 
@@ -164,6 +168,7 @@ public class WebhookService {
         payment.complete(p.status(), clock);
         audit.record("PAYMENT_" + p.status(), payment.getId(),
                 "via webhook anticipé " + p.provider() + " reçu le " + p.receivedAt());
+        metriques.termine(p.provider(), p.status(), PaymentMetrics.Origine.WEBHOOK_ANTICIPE);
         return true;
     }
 

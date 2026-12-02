@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import tg.nexuspay.audit.AuditService;
 import tg.nexuspay.payment.Payment;
+import tg.nexuspay.payment.PaymentMetrics;
 import tg.nexuspay.payment.PaymentRepository;
 import tg.nexuspay.payment.PaymentStatus;
 import tg.nexuspay.provider.ProviderException;
@@ -95,10 +96,11 @@ public class OutboxDispatcher {
     private final Clock clock;
     private final OutboxProperties properties;
     private final MeterRegistry metrics;
+    private final PaymentMetrics paymentMetrics;
 
     public OutboxDispatcher(OutboxTaskRepository tasks, PaymentRepository payments, ProviderRegistry providers,
                             AuditService audit, TransactionTemplate tx, Clock clock, OutboxProperties properties,
-                            MeterRegistry metrics) {
+                            MeterRegistry metrics, PaymentMetrics paymentMetrics) {
         this.tasks = tasks;
         this.payments = payments;
         this.providers = providers;
@@ -107,6 +109,7 @@ public class OutboxDispatcher {
         this.clock = clock;
         this.properties = properties;
         this.metrics = metrics;
+        this.paymentMetrics = paymentMetrics;
     }
 
     /**
@@ -220,6 +223,7 @@ public class OutboxDispatcher {
     private Timer appelsOperateur(String operateur, String resultat) {
         return Timer.builder("nexuspay.provider.calls")
                 .description("Durée des appels d'initiation à l'opérateur")
+                .publishPercentileHistogram() // médiane, p95, p99 dans Grafana, pas seulement la moyenne
                 .tag("provider", operateur)
                 .tag("result", resultat)
                 .register(metrics);
@@ -249,6 +253,7 @@ public class OutboxDispatcher {
             }
             Payment payment = payments.findById(id).orElseThrow();
             payment.complete(PaymentStatus.FAILED, clock);
+            paymentMetrics.termine(payment.getProvider(), PaymentStatus.FAILED, PaymentMetrics.Origine.ABANDON_OUTBOX);
             String raison = refus
                     ? "initiation refusée par l'opérateur : " + error
                     : "initiation abandonnée après " + attempt + " tentatives : " + error;

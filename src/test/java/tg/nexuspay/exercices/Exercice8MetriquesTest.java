@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
+import java.nio.charset.StandardCharsets;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,7 +26,12 @@ import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
+import tg.nexuspay.common.Hashing;
 import tg.nexuspay.outbox.OutboxDispatcher;
+import tg.nexuspay.payment.PaymentMetrics;
+import tg.nexuspay.payment.PaymentStatus;
+import tg.nexuspay.provider.ProviderCode;
 import tg.nexuspay.outbox.OutboxDispatcher.Outcome;
 
 /**
@@ -86,6 +93,12 @@ class Exercice8MetriquesTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    PaymentMetrics paymentMetrics;
+
+    @Autowired
+    TransactionTemplate tx;
 
     private double compteur(String nom, String... etiquettes) {
         Counter c = metrics.find(nom).tags(etiquettes).counter();
@@ -209,6 +222,11 @@ class Exercice8MetriquesTest {
         for (String ligne : collecte.lines().filter(l -> l.startsWith("nexuspay_")).toList()) {
             Matcher m = ETIQUETTE.matcher(ligne);
             while (m.find()) {
+                // le / quantile : bornes des histogrammes, valeurs fixes générées par Micrometer
+                // (« 0.01258291 » contient 8 chiffres d'affilée et ressemblerait sinon à un numéro).
+                if (m.group(1).equals("le") || m.group(1).equals("quantile")) {
+                    continue;
+                }
                 verifiees++;
                 String valeur = m.group(2);
                 if (UUID_.matcher(valeur).find() || TELEPHONE.matcher(valeur).find()) {
@@ -218,5 +236,93 @@ class Exercice8MetriquesTest {
         }
         assertThat(verifiees).as("étiquettes examinées").isPositive();
         assertThat(fautes).isEmpty();
+    }
+
+    // --- Métriques métier ajoutées pour le tableau de bord ----------------------------------------
+
+    private String creerEtLire(String cle, long montant) throws Exception {
+        String r = mvc.perform(post("/api/v1/payments")
+                        .header("Idempotency-Key", cle)
+                        .contentType("application/json")
+                        .content("""
+                                {"amount": %d, "provider": "TMONEY", "payerPhone": "+22890123456", "merchantReference": "MET-%s"}
+                                """.formatted(montant, cle)))
+                .andReturn().getResponse().getContentAsString();
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(r).get("id").asText();
+    }
+
+    @Test
+    void leMontantDesPaiementsCreesEstEnregistre() throws Exception {
+        DistributionSummary avant = metrics.find("nexuspay.payments.amount").tag("provider", "TMONEY").summary();
+        long nAvant = avant == null ? 0 : avant.count();
+        double totalAvant = avant == null ? 0 : avant.totalAmount();
+
+        creerEtLire(UUID.randomUUID().toString(), 12_500);
+
+        DistributionSummary apres = metrics.get("nexuspay.payments.amount").tag("provider", "TMONEY").summary();
+        assertThat(apres.count()).isEqualTo(nAvant + 1);
+        assertThat(apres.totalAmount()).isEqualTo(totalAvant + 12_500);
+    }
+
+    /** Parcours réel : création, envoi à l'opérateur, webhook SUCCESS signé → une issue finale comptée. */
+    @Test
+    void lIssueFinaleDUnPaiementEstCompteeAuWebhook() throws Exception {
+        String id = creerEtLire(UUID.randomUUID().toString(), 3_000);
+        toutDispatcher();
+        String reference = jdbc.queryForObject("SELECT provider_reference FROM payments WHERE id = ?", String.class,
+                UUID.fromString(id));
+        double avant = compteur("nexuspay.payments.completed", "provider", "TMONEY", "status", "SUCCESS", "origin", "webhook");
+
+        String corps = "{\"providerReference\": \"" + reference + "\", \"status\": \"SUCCESS\"}";
+        mvc.perform(post("/api/v1/webhooks/tmoney")
+                .header("X-NexusPay-Signature", Hashing.hmacSha256Hex("test-tmoney-secret", corps.getBytes(StandardCharsets.UTF_8)))
+                .contentType("application/json").content(corps));
+
+        assertThat(compteur("nexuspay.payments.completed", "provider", "TMONEY", "status", "SUCCESS", "origin", "webhook"))
+                .isEqualTo(avant + 1);
+    }
+
+    /**
+     * La règle « compter après le commit » : une issue finale enregistrée dans une transaction ensuite
+     * annulée ne doit pas être comptée. Vérifié par sabotage : en comptant immédiatement, ce test échoue.
+     */
+    @Test
+    void uneIssueFinaleDansUneTransactionAnnuleeNEstPasComptee() {
+        String[] etiquettes = {"provider", "FLOOZ", "status", "FAILED", "origin", "abandon_outbox"};
+        double avant = compteur("nexuspay.payments.completed", etiquettes);
+
+        tx.executeWithoutResult(s -> {
+            paymentMetrics.termine(ProviderCode.FLOOZ, PaymentStatus.FAILED, PaymentMetrics.Origine.ABANDON_OUTBOX);
+            s.setRollbackOnly();
+        });
+        assertThat(compteur("nexuspay.payments.completed", etiquettes)).as("transaction annulée").isEqualTo(avant);
+
+        tx.executeWithoutResult(s ->
+                paymentMetrics.termine(ProviderCode.FLOOZ, PaymentStatus.FAILED, PaymentMetrics.Origine.ABANDON_OUTBOX));
+        assertThat(compteur("nexuspay.payments.completed", etiquettes)).as("transaction validée").isEqualTo(avant + 1);
+    }
+
+    @Test
+    void laJaugeDAttenteDuClientCorrespondALaBase() throws Exception {
+        creerEtLire(UUID.randomUUID().toString(), 1_000);
+        toutDispatcher();
+
+        long enBase = jdbc.queryForObject("SELECT COUNT(*) FROM payments WHERE status = 'PENDING' AND provider = 'TMONEY'"
+                + " AND provider_reference IS NOT NULL", Long.class);
+        assertThat(enBase).isPositive();
+        assertThat(metrics.get("nexuspay.payments.awaiting.customer").tag("provider", "TMONEY").gauge().value())
+                .isEqualTo(enBase);
+    }
+
+    /** Sans histogramme, Grafana ne peut afficher qu'une moyenne, qui cache les lenteurs. */
+    @Test
+    void lesHistogrammesSontPubliesPourLesPercentiles() throws Exception {
+        creerEtLire(UUID.randomUUID().toString(), 2_000);
+        toutDispatcher();
+
+        assertThat(collecte())
+                .contains("nexuspay_provider_calls_seconds_bucket{")
+                .contains("http_server_requests_seconds_bucket{")
+                .contains("nexuspay_payments_amount_xof_bucket{");
     }
 }
