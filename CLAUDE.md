@@ -153,6 +153,13 @@ découplées des noms de records : renommer un record ne doit pas changer l'API 
 `NotFoundException` et `InvalidSignatureException` restent des exceptions distinctes, hors de la
 hiérarchie scellée.
 
+**Corps illisible et paramètres de chemin.** `spring.jackson.deserialization.accept-float-as-int: false` :
+sans ce réglage, Jackson tronquait `"amount": 5000.5` en 5000, créant un paiement d'un autre montant sans
+erreur. `ApiExceptionHandler.unreadable` nomme le champ fautif quand Jackson le connaît (`provider doit valoir
+TMONEY ou FLOOZ`, `amount doit être un nombre entier`), sans jamais recopier la valeur reçue.
+`MethodArgumentTypeMismatchException` (identifiant non UUID dans l'URL) est traduite au format RFC 9457 ;
+avant, Spring répondait dans son propre format, sans `code`.
+
 **Erreurs de validation du corps.** Parce que `PaymentController.create` porte des contraintes sur un
 paramètre simple (l'en-tête `Idempotency-Key`), Spring 6.1+ valide toute la méthode d'un bloc et lève
 `HandlerMethodValidationException`, **pas** `MethodArgumentNotValidException` — même pour les erreurs du
@@ -262,6 +269,15 @@ compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox 
   actif dans le cache de contextes et traiterait les tâches des tests suivants ;
 - [Exercice5OutboxTest](src/test/java/tg/nexuspay/exercices/Exercice5OutboxTest.java) remplace le bean
   `Clock` par une `TestClock` statique (`@TestBean`) pour tester backoff et bail sans attendre.
+
+## Documentation des intégrateurs
+
+[docs/INTEGRATION.md](docs/INTEGRATION.md) décrit le contrat de l'API pour les développeurs des marchands. Il
+fait partie du contrat : **tout changement de point d'entrée, de champ, de code d'erreur, de statut HTTP ou
+de comportement observable doit le mettre à jour dans la même pull request.** Ses exemples de réponse ont
+été produits par l'API réelle ; en ajouter un, c'est le capturer sur l'application lancée, pas l'écrire de
+mémoire. Il documente aussi honnêtement les limites actuelles (pas d'authentification, pas de notification
+du marchand, pas d'expiration des `PENDING`) : les retirer du guide quand elles sont levées.
 
 ## Parcours d'apprentissage
 

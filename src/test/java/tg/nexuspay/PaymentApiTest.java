@@ -203,6 +203,59 @@ public class PaymentApiTest {
                 .andExpect(jsonPath("$.code").value("WEBHOOK_STATUS_CONFLICT"));
     }
 
+    // --- Défauts du contrat trouvés en écrivant le guide des intégrateurs -------------------------
+
+    /** Jackson tronquait 5000.5 en 5000 : un paiement d'un autre montant, sans erreur. */
+    @Test
+    void unMontantDecimalEstRefuseEtNonTronque() throws Exception {
+        long avant = payments.count();
+        for (String montant : new String[]{"5000.5", "5000.0"}) {
+            mvc.perform(post("/api/v1/payments")
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"amount": %s, "provider": "TMONEY", "payerPhone": "+22890123456", "merchantReference": "DEC"}
+                                    """.formatted(montant)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("MALFORMED_JSON"))
+                    .andExpect(jsonPath("$.detail").value("amount doit être un nombre entier"));
+        }
+        assertThat(payments.count()).isEqualTo(avant);
+    }
+
+    @Test
+    void unOperateurInconnuEstNommeAvecLesValeursAcceptees() throws Exception {
+        mvc.perform(post("/api/v1/payments")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"amount": 5000, "provider": "WAVE", "payerPhone": "+22890123456", "merchantReference": "OP"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_JSON"))
+                .andExpect(jsonPath("$.detail").value("provider doit valoir TMONEY ou FLOOZ"));
+    }
+
+    /** Sans gestionnaire, Spring répondait 400 dans son propre format, sans « code » : contrat RFC 9457 rompu. */
+    @Test
+    void unIdentifiantMalFormeRespecteLeFormatDErreur() throws Exception {
+        mvc.perform(get("/api/v1/payments/pas-un-uuid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail").value("id doit être un identifiant UUID"));
+    }
+
+    @Test
+    void unJsonTronqueGardeLeMessageGenerique() throws Exception {
+        mvc.perform(post("/api/v1/payments")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\": 5000,"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_JSON"))
+                .andExpect(jsonPath("$.detail").value("Corps de requête illisible."));
+    }
+
     private static String sign(String json) {
         return Hashing.hmacSha256Hex(TMONEY_SECRET, json.getBytes(StandardCharsets.UTF_8));
     }

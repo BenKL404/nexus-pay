@@ -5,6 +5,11 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/nexuspay}
     username: ${DB_USER:nexuspay}
     password: ${DB_PASSWORD:nexuspay}
+  jackson:
+    deserialization:
+      # Par défaut, Jackson accepte 5000.5 pour un champ entier et le TRONQUE en 5000 : un paiement
+      # d'un autre montant que celui envoyé, sans erreur. Refusé ici : 400 « amount doit être un nombre entier ».
+      accept-float-as-int: false
   jpa:
     open-in-view: false
     hibernate:
