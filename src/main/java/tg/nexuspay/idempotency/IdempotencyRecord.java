@@ -7,7 +7,9 @@ import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
+import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.data.domain.Persistable;
 
@@ -44,17 +46,38 @@ public class IdempotencyRecord implements Persistable<String> {
         // JPA
     }
 
-    public IdempotencyRecord(String key, String requestHash, UUID paymentId) {
+    public IdempotencyRecord(String key, String requestHash, UUID paymentId, Clock clock) {
         this.key = key;
         this.requestHash = requestHash;
         this.paymentId = paymentId;
-        this.createdAt = Instant.now();
+        this.createdAt = clock.instant();
     }
 
     @PostLoad
     @PostPersist
     void markNotNew() {
         this.isNew = false;
+    }
+
+    /**
+     * Égalité sur la clé d'idempotence : c'est la clé primaire, elle est fournie par le marchand à la
+     * construction et ne change plus. Même raisonnement que {@code Payment#equals}, avec une clé
+     * naturelle au lieu d'un UUID.
+     */
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof IdempotencyRecord other)) {
+            return false;
+        }
+        return getKey() != null && getKey().equals(other.getKey());
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(getKey());
     }
 
     @Override

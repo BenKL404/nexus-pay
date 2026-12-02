@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: nexus-pay
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # Port de supervision de l'application (management.server.port), pas celui de l'API.
+      - targets: ["host.docker.internal:8081"]

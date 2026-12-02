@@ -1,0 +1,395 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Projet
+
+Nexus Pay : passerelle d'agrégation de paiements Mobile Money pour le Togo (T-Money, Flooz).
+Spring Boot 3.5 / Java 21 / PostgreSQL 16 / Flyway. Voir [README.md](README.md) pour l'API et la feuille de route.
+
+**La langue du projet est le français** : commentaires, Javadoc, noms de méthodes de test, messages d'erreur,
+documentation et messages de commit sont rédigés en français. Les identifiants de code (classes, champs,
+codes d'erreur) restent en anglais. Garder cette convention.
+
+## Commandes
+
+```bash
+docker compose up -d                        # PostgreSQL + Prometheus (:9090) + Grafana (:3000), sur 127.0.0.1
+NEXUSPAY_DB_PORT=5434 docker compose up -d  # si 5432 est pris (c'est le cas sur cette machine, par un autre projet)
+DB_URL=jdbc:postgresql://localhost:5434/nexuspay ./mvnw spring-boot:run   # API :8080, supervision :8081
+./mvnw verify                               # compilation + tous les tests (~30 s, dont PostgreSQL via Docker)
+./mvnw test -Dtest=PaymentApiTest           # une classe de test
+./mvnw test -Dtest='PaymentApiTest#webhookRejoueEstIgnoreEtWebhookContradictoireRefuse'   # un seul test
+```
+
+**Toujours passer par `./mvnw`** : `mvn` n'est pas dans le `PATH` de cette machine. Le wrapper
+(Maven 3.9.9, `distributionType=only-script`) télécharge Maven au premier appel. Pas de linter
+configuré ; la CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) lance le même
+`./mvnw -B verify` sur Temurin 21.
+
+### JDK
+
+Le projet cible Java 21 et **le JDK 21 doit être sélectionné explicitement** : le JDK par défaut du
+système est un JDK 17 (`/usr/lib/jvm/java-17-openjdk-amd64`), qui ne peut pas compiler en `release 21`.
+Un Temurin 21.0.13.1 LTS est installé dans le `$HOME` de l'utilisateur :
+
+```bash
+JAVA_HOME="$HOME/.jdks/jdk-21.0.13.1+2" ./mvnw -B verify
+```
+
+Si l'utilisateur a exporté `JAVA_HOME` dans son `~/.bashrc`, `./mvnw` suffit. Sinon le build échoue
+avec `invalid target release: 21` — c'est un `JAVA_HOME` manquant, pas un problème de code, et la
+réponse est de préfixer la commande comme ci-dessus, **jamais** d'abaisser `<java.version>` dans le
+`pom.xml`. Les fonctionnalités de Java 21 (threads virtuels, `switch` à motifs sur types scellés,
+record patterns) sont vérifiées comme disponibles sur ce JDK.
+
+Attention en vérifiant une version de bytecode : Maven ne recompile pas si les sources n'ont pas changé,
+donc `target/classes` peut dater d'un build précédent. Passer par `clean` (`major version: 65` = Java 21).
+
+## Architecture
+
+Découpage par domaine sous `src/main/java/tg/nexuspay/` : `api/` (REST + erreurs), `payment/`,
+`idempotency/`, `provider/` (adaptateurs opérateurs), `outbox/`, `webhook/`, `audit/`, `common/`.
+
+Trois flux, qui se rejoignent sur l'entité `Payment` :
+
+1. **Création** — `PaymentController` → `PaymentService.create` : hache la requête, insère la clé
+   d'idempotence, crée le `Payment` et une `OutboxTask`, écrit l'audit. Une seule transaction, **sans
+   appel opérateur** : la réponse `201` a une `providerReference` nulle.
+2. **Initiation** — `OutboxScheduling` (toutes les `poll-interval`) → `OutboxDispatcher.dispatchDue` :
+   pour chaque tâche échue, en parallèle sur threads virtuels, réclame la tâche (transaction courte),
+   appelle l'opérateur **hors transaction**, puis enregistre la référence ou programme une reprise
+   (transaction courte). Abandon après `max-attempts` : le paiement passe en `FAILED`.
+3. **Notification** — `WebhookController` → `WebhookService.handle` : vérifie la signature HMAC,
+   retrouve le paiement par `providerReference`, applique le statut final, écrit l'audit. Référence
+   encore inconnue : la notification est mise de côté dans `webhook_inbox` (`202 Accepted`), puis
+   `WebhookService.reconcilierAnticipes`, appelé par la tâche de fond après le dispatcher, l'applique
+   dès qu'un paiement porte la référence.
+
+### Invariants à ne pas casser
+
+**Idempotence.** Le mécanisme repose sur trois pièces qui doivent rester cohérentes :
+`IdempotencyRecord` implémente `Persistable<String>` avec un flag `@Transient isNew` pour que Spring Data
+fasse toujours un `INSERT` (et non un `merge`) ; `PaymentService.create` utilise `saveAndFlush` pour
+provoquer la violation de clé primaire immédiatement ; `ApiExceptionHandler` traduit la
+`DataIntegrityViolationException` qui en résulte en `409 CONCURRENT_REQUEST`.
+
+Vérifié par [Exercice4ConcurrenceTest](src/test/java/tg/nexuspay/exercices/Exercice4ConcurrenceTest.java)
+(20 requêtes simultanées, vrai serveur HTTP, espion `@MockitoSpyBean` sur le provider). Ne jamais
+affaiblir son assertion `verify(tmoney, times(1))`. Historique utile : **avant** l'outbox, remplacer
+`saveAndFlush` par `save` provoquait 10 appels opérateur avec des statuts HTTP corrects. **Depuis**
+l'outbox, le même remplacement est sans effet sur le double débit (vérifié) : la création n'appelle plus
+l'opérateur, et un perdant voit toute sa transaction annulée, tâche d'outbox comprise. `saveAndFlush`
+reste préférable — les perdants échouent avant d'écrire la tâche et l'audit — mais ce n'est plus lui qui
+protège le client.
+
+**Outbox.** Les transitions d'une `OutboxTask` passent **uniquement** par les `UPDATE` conditionnels de
+`OutboxTaskRepository` (`claim`, `complete`, `scheduleRetry`, `abandon`), qui renvoient 0 ou 1. Ne jamais
+charger l'entité pour la modifier puis la sauvegarder : deux instances pourraient écrire chacune leur
+état. `attempts` sert de jeton de clôture : un worker ne conclut que la tentative qu'il a réclamée. En
+`IN_PROGRESS`, `next_attempt_at` est la fin du bail ; une tâche au bail expiré est reprise. Conséquences :
+
+- garantie « au moins une fois » : l'opérateur peut recevoir deux fois la même demande (redémarrage en
+  plein appel). `HttpPaymentProvider` envoie `payment.getId()` en en-tête `Idempotency-Key` ; tout
+  nouvel adaptateur **doit** faire de même ;
+- `lease` doit dépasser le `deadline` de chaque opérateur, sinon une seconde instance reprend une tâche
+  encore en cours. **Vérifié au démarrage** par `OperatorsConfiguration.verifierDelais` ;
+- un `ProviderException.Rejected` (refus définitif) fait abandonner la tâche dès la 1re tentative ;
+  toute autre exception est réessayée ;
+- `OutboxDispatcher` utilise `TransactionTemplate` et non `@Transactional` : l'appel opérateur doit
+  rester hors transaction, et un `@Transactional` sur une méthode appelée via `this` serait ignoré
+  (proxy contourné).
+
+**Webhooks anticipés.** Un webhook signé peut arriver avant que sa référence soit enregistrée (refus
+immédiat de l'opérateur, ou appel expiré chez nous mais traité chez lui). Il est mis de côté
+(`WebhookInbox`, migration `V3`) et réconcilié par balayage périodique, pas au moment où le dispatcher
+enregistre la référence : les deux transactions peuvent se croiser sans se voir, le balayage suivant voit
+toujours les deux. Le `DELETE` conditionnel de `WebhookInbox.retirer` arbitre entre instances. Une
+notification devenue contradictoire à la réconciliation est tracée (`WEBHOOK_CONFLICT`) et retirée, **sans
+lever** — une exception annulerait le `DELETE` et la ferait revenir à chaque passage. Une notification
+dont aucune référence n'apparaît reste indéfiniment : voir la jauge `nexuspay_webhook_inbox_oldest_age_seconds`.
+
+Piège PostgreSQL : une violation de contrainte **invalide toute la transaction** (H2 laisse continuer). Ne
+jamais « insérer puis rattraper le doublon » dans une même transaction ; lire d'abord.
+
+**Signature des webhooks.** Le corps est reçu en `byte[]` brut dans `WebhookController` parce que le HMAC
+porte sur les octets exacts envoyés par l'opérateur. Ne pas remplacer ce paramètre par un DTO désérialisé :
+Jackson normaliserait le JSON et la signature ne correspondrait plus. La comparaison passe par
+`Hashing.constantTimeEquals`.
+
+**Machine à états.** Les transitions de statut vivent dans l'entité (`Payment.complete`), pas dans le
+service : `PENDING → SUCCESS/FAILED` uniquement, un statut final est définitif. `WebhookService` ajoute
+la couche idempotente par-dessus (même statut rejoué = ignoré, statut contradictoire = 409).
+
+**Audit transactionnel.** `AuditService.record` est annoté `Propagation.MANDATORY` : il *doit* être appelé
+depuis une transaction existante, sinon il lève une exception. C'est volontaire — une trace ne doit jamais
+survivre à une opération annulée.
+
+**Mutations implicites.** Les entités chargées ou créées dans une transaction sont persistées par dirty
+checking : `attachProviderReference` et `complete` ne sont pas suivis d'un `save` explicite (y compris
+dans les `TransactionTemplate` de `OutboxDispatcher`).
+
+### Erreurs HTTP
+
+Toutes les erreurs sortent au format RFC 9457 avec une propriété `code` stable.
+
+Les erreurs métier sont une hiérarchie **scellée** :
+[BusinessError](src/main/java/tg/nexuspay/common/BusinessError.java) est une `sealed interface` dont
+chaque cas est un record imbriqué portant ses données typées. `BusinessException` ne fait que la
+transporter (`new BusinessException(new BusinessError.InvalidAmount(amount))`) ; il n'y a plus de code en
+`String` au point de levée.
+
+Deux `switch` **sans `default`** consomment cette hiérarchie : `BusinessError.message()` (texte) et
+`ApiExceptionHandler.business` (statut HTTP + code). Pour ajouter une erreur : ajouter le record, puis
+suivre les erreurs de compilation `the switch expression does not cover all possible input values` —
+javac les révèle une par une. Ne jamais ajouter de `default` pour faire taire le compilateur : c'est
+précisément la garantie que ce design apporte. Ajouter aussi la ligne correspondante dans
+`Exercice3ErreursTest.contratHttp()` ; un test compare cette table aux `getPermittedSubclasses()` et
+échoue si elle est incomplète.
+
+Les codes renvoyés (`INVALID_TRANSITION`, etc.) sont des chaînes figées dans le handler, volontairement
+découplées des noms de records : renommer un record ne doit pas changer l'API des marchands.
+
+`NotFoundException` et `InvalidSignatureException` restent des exceptions distinctes, hors de la
+hiérarchie scellée.
+
+**Erreurs de validation du corps.** Parce que `PaymentController.create` porte des contraintes sur un
+paramètre simple (l'en-tête `Idempotency-Key`), Spring 6.1+ valide toute la méthode d'un bloc et lève
+`HandlerMethodValidationException`, **pas** `MethodArgumentNotValidException` — même pour les erreurs du
+corps `@Valid`. C'est donc `ApiExceptionHandler.invalidMethodArguments` qui produit les messages
+(`payerPhone doit être au format +228XXXXXXXX`). Jusqu'au chantier 7, ce gestionnaire répondait
+« Paramètre invalide. » pour toute erreur de corps ; le gestionnaire de `MethodArgumentNotValidException`
+n'était jamais appelé. Un test d'erreur de validation doit vérifier `$.detail`, pas seulement le 400.
+
+**Numéro et opérateur.** `@PhoneMatchesProvider` (contrainte de classe sur `CreatePaymentRequest`)
+refuse un numéro hors du réseau de l'opérateur. Les préfixes vivent dans l'enum `ProviderCode` (source :
+Wikipédia / Agence Ecofin, fournie par l'utilisateur le 2026-12-01). Le validateur ne signale que cette
+faute : format et opérateur absent restent l'affaire de `@Pattern` et `@NotNull`. La règle est sûre
+parce qu'il **n'y a pas de portabilité des numéros au Togo** (changer d'opérateur, c'est changer de
+numéro ; précisé par l'utilisateur le 2026-12-01). Si cela changeait, retirer l'annotation du record
+suffirait à désactiver la règle. Les données de
+test doivent rester cohérentes : un numéro en 90 avec `TMONEY`, en 96 avec `FLOOZ`.
+
+### Appels HTTP aux opérateurs
+
+Chaque opérateur a un mode (`nexuspay.operators.<op>.mode`) : `mock` (défaut, `Mock*Provider`) ou `http`
+(`HttpPaymentProvider`, créé par `OperatorsConfiguration`). Les deux beans portent des conditions
+inverses ; `ProviderRegistry` refuse de démarrer si deux adaptateurs déclarent le même opérateur.
+
+**Le format des messages HTTP est provisoire** (`POST {base-url}/payments`, réponse
+`{"reference": ...}`) : il a été défini sans documentation opérateur, faute d'accès sandbox. Ne pas le
+présenter comme l'API réelle de T-Money ou Flooz. À l'arrivée de la doc, seuls `corps()` et
+`reference()` de `HttpPaymentProvider` devraient changer.
+
+Ce qui, en revanche, est vérifié et ne doit pas être simplifié :
+
+- **Un délai global.** `HttpRequest.timeout` coupe un *silence* mais ne borne pas la durée totale
+  (mesuré : un corps envoyé goutte à goutte a tenu 4,1 s avec un timeout de 1 s). Le délai passe donc
+  par `sendAsync(...).get(deadline)`, **suivi de `cancel(true)`** : sans annulation, l'échange continue
+  en arrière-plan (mesuré : 40 octets reçus sur 40 contre 11 avec annulation). Ne pas remplacer par un
+  `send()` bloquant. `HttpRequest.timeout` n'est volontairement pas utilisé : à valeur égale, il est
+  redondant (tous les tests passent sans lui).
+- **Classement des erreurs** (`ProviderException`, scellée) : 2xx sans référence lisible, 408, 429, 5xx,
+  401, 403 et erreurs réseau → `Transient` (réessayer) ; autres 4xx et 3xx → `Rejected` (abandon). 401/403
+  sont temporaires exprès : un problème d'identifiants ne doit pas faire échouer les paiements.
+- **Pas de données personnelles dans les messages d'erreur** : jamais le corps de la réponse, que
+  l'opérateur peut remplir avec le numéro du payeur. Ces messages vont dans les journaux, `outbox_tasks`
+  et l'audit.
+- `base-url` vide (cas de `${TMONEY_BASE_URL:}` sans variable) est refusée au démarrage.
+
+Les tests utilisent [FauxOperateur](src/test/java/tg/nexuspay/exercices/FauxOperateur.java) : un serveur
+`com.sun.net.httpserver` du JDK, sur port aléatoire, dont le comportement se programme par
+`Idempotency-Key`.
+
+### Ajouter un opérateur
+
+1. Ajouter la valeur dans l'enum `ProviderCode`.
+2. Créer un `@Component` qui implémente `PaymentProvider` — `ProviderRegistry` le découvre tout seul via
+   l'injection de `List<PaymentProvider>` et l'indexe par `code()`.
+3. Donner ses préfixes mobiles à la constante d'enum (le constructeur les exige).
+4. Ajouter le secret dans `WebhookProperties.secretFor` (le `switch` est exhaustif sur l'enum : l'oubli est
+   une erreur de compilation) et la clé correspondante dans `application.yml` + `src/test/resources/application.properties`.
+5. Ajouter le champ dans `OperatorProperties` (son `switch` `of()` est aussi exhaustif), la condition
+   `@ConditionalOnProperty` sur le simulateur, et une méthode `@Bean` dans `OperatorsConfiguration`.
+
+Les implémentations actuelles (`MockTMoneyProvider`, `MockFloozProvider`) sont des simulateurs : elles
+renvoient une référence sans appel réseau.
+
+## Base de données et tests
+
+Le schéma est défini **uniquement** par les migrations Flyway dans
+[src/main/resources/db/migration/](src/main/resources/db/migration/) ; `ddl-auto: none` partout, y compris en
+test. Toute évolution d'entité exige une nouvelle migration `V<n>__*.sql`.
+
+Les tests exécutent ces mêmes migrations sur **H2 en mode PostgreSQL** : les migrations doivent rester
+compatibles avec les deux moteurs (d'où `GENERATED BY DEFAULT AS IDENTITY` plutôt que `BIGSERIAL`).
+
+**Tests sur PostgreSQL** ([src/test/java/tg/nexuspay/postgres/](src/test/java/tg/nexuspay/postgres/)) :
+`PaymentApiTest`, `Exercice4ConcurrenceTest`, `Exercice5OutboxTest` et `WebhookAnticipeTest` sont rejoués
+sur un PostgreSQL 16 Testcontainers par **héritage** (`class XxxPostgresTest extends Xxx`), d'où le
+`public` de ces classes parentes. Le conteneur (`PostgresConteneur`) est partagé par toutes ces classes.
+Chacune implémente `SurPostgres`, qui vérifie que la base est bien PostgreSQL 16 — sans ce garde-fou, un
+`@ServiceConnection` ignoré laisserait H2 prendre le relais en silence. Pour qu'un nouveau test
+sensible aux verrous ou aux contraintes soit aussi joué sur PostgreSQL, ajouter une sous-classe ici.
+
+Ces tests sont **ignorés** (pas en échec) sans Docker. Piège rencontré : Spring Boot 3.5.7 fournit
+Testcontainers 1.21.3, refusé par Docker Engine 29 (« client version 1.32 is too old »). Tous les tests
+PostgreSQL étaient alors ignorés et le build restait vert ; d'où `testcontainers.version` 1.21.4 dans le
+`pom.xml`. Après un `./mvnw verify`, vérifier que le décompte affiche `Skipped: 0`.
+
+`PaymentApiTest` est un `@SpringBootTest` sans rollback ni nettoyage : la base est partagée entre les
+méthodes de test. Les tests doivent donc générer des clés d'idempotence uniques (`UUID.randomUUID()`) et
+raisonner en *variation* de compteurs (`payments.count()` avant/après) plutôt qu'en valeurs absolues.
+
+**Configuration de test.** [src/test/resources/application.properties](src/test/resources/application.properties)
+ne contient que des **surcharges** (base H2, secrets de test, tâche de fond désactivée), appliquées
+par-dessus `src/main/resources/application.yml`, qui est donc chargé et vérifié par tous les tests. Ne
+**jamais** renommer ce fichier en `application.yml` : sur le classpath des tests, il masquerait entièrement
+celui de production (Spring ne charge que le premier `application.yml` trouvé). C'était le cas jusqu'au
+chantier 8 : aucun test ne chargeait la configuration de production. `Exercice8MetriquesTest` vérifie
+désormais qu'elle l'est.
+
+La base H2 (`jdbc:h2:mem:nexuspay`, `DB_CLOSE_DELAY=-1`) est même partagée **entre classes de test**, y
+compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox :
+
+- la tâche de fond est désactivée en test (`nexuspay.outbox.scheduling-enabled=false`) ; un test qui a
+  besoin d'une `providerReference` appelle `OutboxDispatcher.dispatchDue()` **en boucle jusqu'à liste
+  vide** — un passage ne traite que `batch-size` tâches et peut tomber sur celles d'autres tests ;
+- le dispatcher traite toutes les tâches échues : filtrer résultats et `verify` d'espion sur l'id ou la
+  référence du paiement du test (`argThat(...)`), jamais `any()` ;
+- [Exercice5PlanificationTest](src/test/java/tg/nexuspay/exercices/Exercice5PlanificationTest.java), seul
+  test qui active la tâche de fond, porte `@DirtiesContext` : sans cela, son planificateur resterait
+  actif dans le cache de contextes et traiterait les tâches des tests suivants ;
+- [Exercice5OutboxTest](src/test/java/tg/nexuspay/exercices/Exercice5OutboxTest.java) remplace le bean
+  `Clock` par une `TestClock` statique (`@TestBean`) pour tester backoff et bail sans attendre.
+
+## Parcours d'apprentissage
+
+[EXERCICES.md](EXERCICES.md) décrit un parcours Java avancé adossé aux manques réels du code et à la
+feuille de route. Les énoncés vivent dans `src/test/java/tg/nexuspay/exercices/` sous l'extension
+`.java.todo`, qui les exclut de la compilation jusqu'à ce que l'utilisateur les renomme en `.java`.
+
+**L'utilisateur fait ces exercices lui-même**, sauf demande explicite de sa part. Ne pas
+implémenter à sa place le code qu'un exercice en cours demande, ni modifier les assertions des tests
+d'exercice pour les faire passer : le rôle attendu est de relire, expliquer et questionner.
+
+Le chantier 1 (horloge injectable) a été **implémenté par Claude** le 2026-12-01 sur demande
+explicite de l'utilisateur. Conséquence structurelle à connaître : aucune méthode de domaine
+n'appelle `Instant.now()`, toutes reçoivent une `Clock` en paramètre, fournie par le bean de
+[TimeConfiguration](src/main/java/tg/nexuspay/common/TimeConfiguration.java) (`Clock.systemUTC()`).
+Tout nouveau code horodatant doit suivre cette règle.
+
+Le chantier 2 (identité des entités) a été implémenté par Claude le 2026-12-01, également sur
+demande. `Payment` et `IdempotencyRecord` ont un `equals`/`hashCode` fondé **uniquement** sur leur clé
+attribuée à la construction, écrit avec `instanceof` et des getters (jamais `getClass()` ni l'accès
+direct au champ de l'autre objet, à cause des proxies Hibernate). `AuditEvent`, dont l'id est
+`@GeneratedValue`, n'en a **volontairement** pas : ne pas lui en ajouter sans relire sa Javadoc.
+
+Le chantier 3 (erreurs typées) a été implémenté par Claude le 2026-12-01 sur demande ; voir la section
+« Erreurs HTTP » ci-dessus.
+
+Le chantier 4 (concurrence) a été implémenté par Claude le 2026-12-01 sur demande. Il n'a modifié aucun
+code de production : il prouve l'idempotence existante (voir « Invariants ») et rend `TestClock` sûre
+entre threads via `AtomicReference.updateAndGet`. Un champ `volatile` seul **ne suffit pas** (vérifié :
+secondes perdues sous 10 000 threads) ; ne pas « simplifier » dans ce sens.
+
+Le chantier 5 (outbox) a été implémenté par Claude le 2026-12-01 sur demande. Il **change le contrat de
+l'API** : `POST /api/v1/payments` renvoie désormais `providerReference: null`, renseignée ensuite par le
+dispatcher. Voir « Outbox » dans les invariants. Migration `V2__outbox.sql`.
+
+Le chantier 6 (client HTTP) a été implémenté par Claude le 2026-12-01 sur demande. Les opérateurs restent
+en mode `mock` par défaut ; voir « Appels HTTP aux opérateurs ».
+
+Le chantier 7 (données personnelles) a été implémenté par Claude le 2026-12-01 sur demande ; voir
+« Données personnelles ». Puis, une fois les préfixes opérateurs fournis par l'utilisateur, la
+contrainte `@PhoneMatchesProvider` (voir « Erreurs HTTP »), qui a révélé et fait corriger le bug des
+messages « Paramètre invalide. ». `ServiceLoader`, prévu au plan, n'a **pas** été utilisé faute de
+besoin réel.
+
+Le chantier 8 (mesure) a été implémenté par Claude le 2026-12-01 sur demande ; voir « Supervision et
+mesures ». Il a aussi corrigé le masquage de la configuration de production en test.
+
+**Méthode de vérification utilisée sur tous les chantiers** : saboter le mécanisme protégé et constater
+qu'un test échoue. Piège rencontré : un sabotage qui **ne compile pas** ne fait échouer aucun test et
+ressemble à un sabotage non détecté. Toujours afficher les erreurs de compilation lors d'un sabotage.
+
+## Données personnelles
+
+Le numéro du payeur ne doit jamais apparaître en clair dans un journal. Deux protections :
+
+- les messages d'erreur des appels opérateur ne recopient pas le corps de la réponse (voir « Appels HTTP
+  aux opérateurs ») ;
+- dans un **record**, un composant sensible porte [`@Pii`](src/main/java/tg/nexuspay/common/Pii.java) et le
+  record redéfinit `toString()` en `return PiiMasking.toString(this);` — le `toString()` généré par Java
+  ignore les annotations et afficherait la valeur. `PiiMasking` lit `@Pii` par réflexion (cache par classe
+  via `ClassValue`) et ne garde que les 2 derniers caractères.
+
+[Exercice7PiiTest](src/test/java/tg/nexuspay/exercices/Exercice7PiiTest.java) parcourt tous les records de
+production : un composant dont le nom contient `phone`, `telephone`, `msisdn` ou `email` sans `@Pii` fait
+échouer le build, de même qu'un record `@Pii` dont le `toString()` affiche la valeur (vérifié en
+construisant le record par réflexion). Limite : seuls les **records** sont couverts. L'entité `Payment` a un
+champ `payerPhone` mais garde le `toString()` d'`Object`, qui n'affiche aucun champ ; lui en ajouter un
+exigerait de masquer ce champ à la main.
+
+## Supervision et mesures
+
+**Métriques** sur `/actuator/prometheus`, servi sur le **port de supervision** (`management.server.port`,
+8081, variable `MANAGEMENT_PORT`) et non sur celui de l'API : sur 8080, `/actuator` répond 404. Ce port ne
+doit être ouvert qu'au réseau interne. Vérifié par `Exercice8MetriquesTest`, qui ne fixe pas lui-même le
+port (sinon il passerait même si la configuration de production perdait la séparation).
+
+| Métrique publiée | Type | Étiquettes | Où |
+|---|---|---|---|
+| `nexuspay_payments_total` | compteur | `provider` | `PaymentController`, après commit, rejeux exclus |
+| `nexuspay_outbox_outcomes_total` | compteur | `outcome` | `OutboxDispatcher.etiquette` (switch exhaustif) |
+| `nexuspay_provider_calls_seconds` | timer | `provider`, `result` | autour de l'appel opérateur |
+| `nexuspay_outbox_backlog` | jauge | — | `OutboxMetrics` |
+| `nexuspay_outbox_oldest_age_seconds` | jauge | — | `OutboxMetrics` ; le meilleur signal d'alerte |
+| `nexuspay_webhook_inbox` | jauge | — | `WebhookInboxMetrics` ; webhooks en attente de leur référence |
+| `nexuspay_webhook_inbox_oldest_age_seconds` | jauge | — | `WebhookInboxMetrics` ; référence jamais apparue si elle grandit |
+
+**Grafana** : `docker compose up -d` démarre Prometheus (qui lit `host.docker.internal:8081`) et Grafana
+(`http://localhost:3000`, consultation sans compte, admin/admin). Le tableau de bord est **provisionné**
+depuis [supervision/grafana/dashboards/nexus-pay.json](supervision/grafana/dashboards/nexus-pay.json) :
+modifier ce fichier, pas l'interface (`allowUiUpdates: false`). Les panneaux de débit utilisent `rate()` :
+des compteurs déjà remplis au premier relevé de Prometheus y apparaissent à 0, c'est normal.
+
+Règles : jamais d'identifiant ni de numéro en étiquette (cardinalité et confidentialité, vérifié par
+`Exercice8MetriquesTest`) ; compter **après** le commit ; une jauge renvoie `NaN` au lieu de lever. Piège :
+ne pas terminer un nom de compteur par `created` — Prometheus réserve `_created` et Micrometer le retire
+(`nexuspay.payments.created` était publié `nexuspay_payments_total`). En test, `@AutoConfigureObservability`
+est nécessaire pour que `/actuator/prometheus` existe.
+
+**Épinglage des threads virtuels** — mesuré, aucun. Avec H2 : 100 threads virtuels démarrés pendant
+`Exercice4ConcurrenceTest`, `Exercice5OutboxTest` et `Exercice6IntegrationTest`, 0 événement
+`jdk.VirtualThreadPinned` au seuil de 0 ms. Avec le pilote PostgreSQL (`OutboxPostgresTest`,
+`ConcurrencePostgresTest`) : 93 threads virtuels, 0 épinglage. Un témoin épinglé 1 ms est bien détecté.
+Pour refaire la mesure :
+
+```bash
+./mvnw test -Dtest='Exercice5OutboxTest,Exercice4ConcurrenceTest,Exercice6IntegrationTest' \
+  -DargLine="-XX:StartFlightRecording=filename=/tmp/pin.jfr,settings=profile,jdk.VirtualThreadPinned#threshold=0ms,jdk.VirtualThreadStart#enabled=true"
+$JAVA_HOME/bin/jfr summary /tmp/pin.jfr | grep VirtualThread
+```
+
+Ne **pas** se fier à `-Djdk.tracePinnedThreads` sous Surefire : sa sortie est perdue (vérifié avec un
+témoin volontairement épinglé, qui n'a rien affiché).
+
+**Micro-benchmarks JMH** dans `src/test/java/tg/nexuspay/bench`, hors de `./mvnw verify` (le nom de classe
+ne finit pas par `Test`) :
+
+```bash
+./mvnw -q test-compile dependency:build-classpath -Dmdep.includeScope=test -Dmdep.outputFile=/tmp/cp.txt
+$JAVA_HOME/bin/java -cp "target/test-classes:target/classes:$(cat /tmp/cp.txt)" org.openjdk.jmh.Main HashingBenchmark
+```
+
+## Montants
+
+Les montants sont des `long` en francs CFA (XOF), devise sans centimes. Ne jamais introduire de
+`BigDecimal` ni de division sur un montant.
+
+## Secrets
+
+Les secrets de webhook ont des valeurs par défaut de développement dans `application.yml`
+(`dev-tmoney-secret`, etc.) surchargées par les variables d'environnement `TMONEY_WEBHOOK_SECRET` /
+`FLOOZ_WEBHOOK_SECRET`. Ne pas committer de vrai secret dans ce fichier.

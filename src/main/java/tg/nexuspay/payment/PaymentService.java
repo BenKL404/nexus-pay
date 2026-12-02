@@ -1,16 +1,20 @@
 package tg.nexuspay.payment;
 
+import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tg.nexuspay.api.CreatePaymentRequest;
 import tg.nexuspay.audit.AuditService;
+import tg.nexuspay.common.BusinessError;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.common.Hashing;
 import tg.nexuspay.common.NotFoundException;
 import tg.nexuspay.idempotency.IdempotencyRecord;
 import tg.nexuspay.idempotency.IdempotencyRecordRepository;
+import tg.nexuspay.outbox.OutboxTask;
+import tg.nexuspay.outbox.OutboxTaskRepository;
 import tg.nexuspay.provider.ProviderRegistry;
 
 @Service
@@ -19,14 +23,19 @@ public class PaymentService {
     private final PaymentRepository payments;
     private final IdempotencyRecordRepository idempotencyRecords;
     private final ProviderRegistry providers;
+    private final OutboxTaskRepository outbox;
     private final AuditService audit;
+    private final Clock clock;
 
     public PaymentService(PaymentRepository payments, IdempotencyRecordRepository idempotencyRecords,
-                          ProviderRegistry providers, AuditService audit) {
+                          ProviderRegistry providers, OutboxTaskRepository outbox, AuditService audit,
+                          Clock clock) {
         this.payments = payments;
         this.idempotencyRecords = idempotencyRecords;
         this.providers = providers;
+        this.outbox = outbox;
         this.audit = audit;
+        this.clock = clock;
     }
 
     public record CreateResult(Payment payment, boolean replayed) {
@@ -40,6 +49,11 @@ public class PaymentService {
      *   <li>Clé connue, requête différente : refus (la clé a été réutilisée par erreur).</li>
      * </ul>
      * Deux requêtes simultanées avec la même clé : la contrainte de clé primaire fait échouer la seconde.
+     * <p>
+     * L'opérateur n'est <b>pas</b> appelé ici. La transaction écrit le paiement et une tâche d'outbox ;
+     * {@code OutboxDispatcher} appellera l'opérateur ensuite, hors transaction. Les deux écritures étant
+     * dans la même transaction, il n'existe jamais de paiement sans tâche, ni de tâche sans paiement.
+     * Le paiement renvoyé n'a donc pas encore de {@code providerReference}.
      */
     @Transactional
     public CreateResult create(String idempotencyKey, CreatePaymentRequest request) {
@@ -49,21 +63,22 @@ public class PaymentService {
         if (existing.isPresent()) {
             IdempotencyRecord record = existing.get();
             if (!record.getRequestHash().equals(requestHash)) {
-                throw new BusinessException("IDEMPOTENCY_KEY_REUSED",
-                        "Cette clé d'idempotence a déjà été utilisée pour une autre requête.");
+                throw new BusinessException(new BusinessError.IdempotencyKeyReused(idempotencyKey));
             }
             return new CreateResult(get(record.getPaymentId()), true);
         }
 
-        Payment payment = Payment.create(request.amount(), request.provider(),
-                request.payerPhone(), request.merchantReference());
-        payments.save(payment);
-        idempotencyRecords.saveAndFlush(new IdempotencyRecord(idempotencyKey, requestHash, payment.getId()));
+        // Échec immédiat si aucun adaptateur n'existe pour cet opérateur : simple recherche en mémoire,
+        // inutile d'attendre cinq tentatives d'outbox pour découvrir une erreur de configuration.
+        providers.get(request.provider());
 
-        // Simplification assumée : l'appel à l'opérateur se fait dans la transaction.
-        // Étape suivante prévue : l'externaliser (outbox) pour ne pas tenir de verrou pendant un appel réseau.
-        String providerReference = providers.get(payment.getProvider()).initiate(payment);
-        payment.attachProviderReference(providerReference);
+        Payment payment = Payment.create(request.amount(), request.provider(),
+                request.payerPhone(), request.merchantReference(), clock);
+        payments.save(payment);
+        idempotencyRecords.saveAndFlush(
+                new IdempotencyRecord(idempotencyKey, requestHash, payment.getId(), clock));
+
+        outbox.save(OutboxTask.forPayment(payment.getId(), clock));
 
         audit.record("PAYMENT_CREATED", payment.getId(),
                 "provider=" + payment.getProvider() + " amount=" + payment.getAmount() + " " + payment.getCurrency());

@@ -17,9 +17,35 @@ nexuspay:
     # À fournir par variables d'environnement en production.
     tmoney-secret: ${TMONEY_WEBHOOK_SECRET:dev-tmoney-secret}
     flooz-secret: ${FLOOZ_WEBHOOK_SECRET:dev-flooz-secret}
+  # Appels opérateur hors transaction (voir OutboxProperties pour le sens de chaque réglage).
+  outbox:
+    poll-interval: PT1S
+    batch-size: 20
+    max-attempts: 5
+    base-delay: PT2S
+    max-delay: PT5M
+    lease: PT30S
+  # Opérateurs : "mock" (simulateur) tant que les accès sandbox ne sont pas disponibles.
+  # En mode "http", base-url est obligatoire et deadline doit rester inférieur à outbox.lease.
+  operators:
+    tmoney:
+      mode: ${TMONEY_MODE:mock}
+      base-url: ${TMONEY_BASE_URL:}
+      connect-timeout: PT2S
+      deadline: PT10S
+    flooz:
+      mode: ${FLOOZ_MODE:mock}
+      base-url: ${FLOOZ_BASE_URL:}
+      connect-timeout: PT2S
+      deadline: PT10S
 
 management:
+  # Supervision sur un port à part, jamais publié vers Internet : /actuator/prometheus expose les volumes
+  # de paiements. Sur le port de l'API (8080), /actuator n'existe plus. Le pare-feu ou l'orchestrateur ne
+  # doit ouvrir 8081 qu'au réseau interne (Prometheus, sondes de santé).
+  server:
+    port: ${MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus

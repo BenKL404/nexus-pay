@@ -10,6 +10,18 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Utilitaires de hachage et de signature.
+ * <p>
+ * <b>Une instance de {@code MessageDigest} / {@code Mac} par appel, volontairement.</b>
+ * <ul>
+ *   <li>Ces classes ne sont pas sûres entre threads. Avec un {@code MessageDigest} statique partagé,
+ *       {@code Exercice8HachageTest} plante à chaque passage ({@code ArrayIndexOutOfBoundsException} dans le
+ *       tampon interne de 64 octets).</li>
+ *   <li>Le gain d'un cache a été mesuré avec JMH ({@code HashingBenchmark}, chantier 8) : SHA-256 150 ns
+ *       contre 124 ns, HMAC 832 ns contre 268 ns. Moins d'une demi-microseconde par requête, quand une
+ *       requête coûte des millisecondes en base. Et un cache {@code ThreadLocal} ne réutiliserait rien
+ *       si les requêtes tournent sur des threads virtuels, créés à chaque fois.</li>
+ * </ul>
+ * Ne pas « optimiser » sans refaire la mesure.
  */
 public final class Hashing {
 

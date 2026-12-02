@@ -19,6 +19,7 @@ Le projet met l'accent sur ce qu'on attend d'un système de paiement en banque :
 | Statuts cohérents | `PENDING → SUCCESS / FAILED`, et un statut final ne change plus. Un webhook rejoué est ignoré ; un webhook contradictoire est refusé (409). |
 | Montants exacts | Francs CFA (XOF) sans centimes, stockés en entier : aucune erreur d'arrondi. |
 | Traçabilité | Journal d'audit en ajout seul, écrit dans la même transaction que l'opération. |
+| Appels opérateur fiables | Pattern outbox : la demande est enregistrée avec le paiement, puis envoyée à l'opérateur hors transaction, avec reprise automatique (backoff exponentiel) et abandon après 5 échecs. |
 | Erreurs lisibles | Format RFC 9457 (Problem Details) avec un `code` stable. |
 | Concurrence | Verrouillage optimiste (`@Version`) sur les paiements. |
 
@@ -29,10 +30,14 @@ Java 21 · Spring Boot 3.5 · Spring Data JPA · PostgreSQL 16 · Flyway · JUni
 ## Démarrer
 
 ```bash
-docker compose up -d          # PostgreSQL
-mvn spring-boot:run           # API sur http://localhost:8080
-mvn verify                    # tests (base H2 en mémoire)
+docker compose up -d          # PostgreSQL, Prometheus (localhost:9090), Grafana (localhost:3000)
+./mvnw spring-boot:run        # API sur http://localhost:8080, supervision sur http://localhost:8081
+./mvnw verify                 # tests : H2 en mémoire, plus PostgreSQL 16 via Docker (ignorés sans Docker)
 ```
+
+Si le port 5432 est déjà pris : `NEXUSPAY_DB_PORT=5434 docker compose up -d`, puis lancer l'application avec `DB_URL=jdbc:postgresql://localhost:5434/nexuspay`.
+
+Le tableau de bord **Nexus Pay** est provisionné dans Grafana : paiements par minute, résultats de l'outbox, latence et taux d'échec des opérateurs, arriéré, webhooks en attente.
 
 ## API
 
@@ -46,6 +51,10 @@ curl -X POST http://localhost:8080/api/v1/payments \
 ```
 
 `201 Created` avec le paiement en `PENDING`. La même requête rejouée renvoie `200` et l'en-tête `Idempotent-Replayed: true`.
+
+Le numéro doit appartenir au réseau de l'opérateur choisi : préfixes 70 à 73 et 90 à 93 pour `TMONEY` (Yas Togo), 78, 79 et 96 à 99 pour `FLOOZ` (Moov Africa Togo). Sinon : `400 VALIDATION_ERROR`, avec un message qui nomme le champ en faute.
+
+L'opérateur est contacté **après** la réponse, en arrière-plan : `providerReference` vaut `null` dans la réponse `201`, puis est renseignée en général dans la seconde. Consulter le paiement (`GET`) pour la lire. Si l'opérateur reste injoignable après 5 tentatives, le paiement passe en `FAILED`.
 
 ### Consulter un paiement et son audit
 
@@ -63,6 +72,8 @@ X-NexusPay-Signature: <hex HMAC-SHA256 du corps avec le secret de l'opérateur>
 {"providerReference": "TM-…", "status": "SUCCESS"}
 ```
 
+`200` avec le paiement mis à jour. `202 Accepted` si la référence n'est pas encore connue (l'opérateur a notifié avant que Nexus Pay ait enregistré sa réponse) : la notification est conservée et appliquée automatiquement dès que la référence apparaît. Dans les deux cas, inutile de relancer.
+
 ## Architecture
 
 ```
@@ -70,6 +81,7 @@ api/          contrôleurs REST et gestion des erreurs
 payment/      entité Payment, règles de transition, service
 idempotency/  clés d'idempotence
 provider/     adaptateurs opérateurs (simulateurs pour l'instant)
+outbox/       appels opérateur hors transaction, reprise automatique
 webhook/      vérification de signature et traitement des notifications
 audit/        journal d'audit
 ```
@@ -80,9 +92,9 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 
 - [x] Paiement idempotent, webhooks signés, audit, tests
 - [ ] Authentification des marchands (clé API + Spring Security)
-- [ ] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
+- [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
 - [ ] Expiration des paiements restés `PENDING`
 - [ ] Rapprochement quotidien avec les relevés des opérateurs
-- [ ] Clients HTTP réels T-Money / Flooz (sandbox)
-- [ ] Tests d'intégration PostgreSQL avec Testcontainers
-- [ ] Supervision : métriques Prometheus et tableau de bord Grafana
+- [~] Clients HTTP T-Money / Flooz : client générique prêt (délais, annulation, classement des erreurs, clé d'idempotence), activable par `TMONEY_MODE=http` / `FLOOZ_MODE=http`. Format des messages à adapter à la documentation sandbox, pas encore disponible
+- [x] Tests d'intégration PostgreSQL avec Testcontainers
+- [x] Supervision : métriques Prometheus sur un port dédié (8081) et tableau de bord Grafana provisionné
