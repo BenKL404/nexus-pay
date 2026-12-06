@@ -131,6 +131,11 @@ public class ApiExceptionHandler {
         return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Paramètre invalide.");
     }
 
+    @ExceptionHandler(org.springframework.web.bind.MissingServletRequestParameterException.class)
+    public ProblemDetail missingParameter(org.springframework.web.bind.MissingServletRequestParameterException e) {
+        return problem(HttpStatus.BAD_REQUEST, "MISSING_PARAMETER", "Paramètre obligatoire manquant : " + e.getParameterName());
+    }
+
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ProblemDetail missingHeader(MissingRequestHeaderException e) {
         return problem(HttpStatus.BAD_REQUEST, "MISSING_HEADER", "En-tête obligatoire manquant : " + e.getHeaderName());

@@ -73,6 +73,7 @@ L'opérateur est contacté **après** la réponse, en arrière-plan : `providerR
 ```
 GET /api/v1/payments/{id}           (avec l'en-tête Authorization)
 GET /api/v1/payments/{id}/audit
+GET /api/v1/payments?merchantReference=CMD-42   (recherche par référence de commande, au plus 100)
 ```
 
 ### Notification d'un opérateur (webhook)

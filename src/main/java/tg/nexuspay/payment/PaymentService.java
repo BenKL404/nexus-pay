@@ -97,6 +97,20 @@ public class PaymentService {
      * Paiement d'un marchand donné. Le paiement d'un <em>autre</em> marchand répond exactement comme un
      * paiement inexistant (404, même message) : un 403 révélerait qu'il existe.
      */
+    /** Nombre maximal de paiements renvoyés par une recherche par référence. */
+    public static final int RECHERCHE_MAX = 100;
+
+    /**
+     * Paiements du marchand portant cette référence de commande, du plus récent au plus ancien, au plus
+     * {@link #RECHERCHE_MAX}. Plusieurs paiements peuvent partager une référence (nouvelle tentative du client
+     * avec une autre clé d'idempotence). Ceux d'un autre marchand n'apparaissent jamais.
+     */
+    @Transactional(readOnly = true)
+    public java.util.List<Payment> findByMerchantReference(UUID merchantId, String merchantReference) {
+        return payments.findByMerchantIdAndMerchantReferenceOrderByCreatedAtDesc(
+                merchantId, merchantReference, org.springframework.data.domain.Limit.of(RECHERCHE_MAX));
+    }
+
     @Transactional(readOnly = true)
     public Payment getForMerchant(UUID merchantId, UUID id) {
         return payments.findById(id)
