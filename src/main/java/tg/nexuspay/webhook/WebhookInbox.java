@@ -35,6 +35,20 @@ public class WebhookInbox {
                         Instant receivedAt, UUID paymentId) {
     }
 
+    /** Une notification en attente, avec ou sans paiement correspondant. */
+    public record EnAttente(ProviderCode provider, String providerReference, PaymentStatus status, Instant receivedAt) {
+    }
+
+    /**
+     * Condition d'un orphelin : reçu avant {@code limite} et aucun paiement du même opérateur ne porte sa
+     * référence. Partagée par la recherche et la relecture, pour qu'elles ne divergent jamais.
+     */
+    private static final String ORPHELIN = """
+               i.received_at < ?
+               AND NOT EXISTS (SELECT 1 FROM payments p
+                                WHERE p.provider = i.provider AND p.provider_reference = i.provider_reference)
+            """;
+
     private final JdbcTemplate jdbc;
 
     public WebhookInbox(JdbcTemplate jdbc) {
@@ -72,6 +86,27 @@ public class WebhookInbox {
     public boolean retirer(ProviderCode provider, String reference) {
         return jdbc.update("DELETE FROM webhook_inbox WHERE provider = ? AND provider_reference = ?",
                 provider.name(), reference) == 1;
+    }
+
+    /** Notifications restées sans paiement au-delà de {@code limite}, les plus anciennes d'abord. */
+    public List<EnAttente> orphelins(Instant limite, int max) {
+        return jdbc.query("SELECT i.provider, i.provider_reference, i.status, i.received_at FROM webhook_inbox i WHERE "
+                        + ORPHELIN + " ORDER BY i.received_at LIMIT ?",
+                (rs, n) -> new EnAttente(ProviderCode.valueOf(rs.getString(1)), rs.getString(2),
+                        PaymentStatus.valueOf(rs.getString(3)), rs.getTimestamp(4).toInstant()),
+                Timestamp.from(limite), max);
+    }
+
+    public boolean estOrphelin(ProviderCode provider, String reference, Instant limite) {
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM webhook_inbox i WHERE i.provider = ? AND i.provider_reference = ? AND "
+                + ORPHELIN, Long.class, provider.name(), reference, Timestamp.from(limite));
+        return n != null && n == 1;
+    }
+
+    public void archiverOrphelin(EnAttente w, Instant maintenant) {
+        jdbc.update("INSERT INTO webhook_orphans (provider, provider_reference, status, received_at, orphaned_at) VALUES (?, ?, ?, ?, ?)",
+                w.provider().name(), w.providerReference(), w.status().name(), Timestamp.from(w.receivedAt()),
+                Timestamp.from(maintenant));
     }
 
     public long taille() {

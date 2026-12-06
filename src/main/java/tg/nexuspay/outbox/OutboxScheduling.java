@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import tg.nexuspay.notification.NotificationDispatcher;
 import tg.nexuspay.payment.ExpirationService;
+import tg.nexuspay.webhook.WebhookOrphans;
 import tg.nexuspay.webhook.WebhookService;
 
 /**
@@ -32,9 +33,11 @@ public class OutboxScheduling {
     private final WebhookService webhooks;
     private final NotificationDispatcher notifications;
     private final ExpirationService expirations;
+    private final WebhookOrphans orphelins;
 
     public OutboxScheduling(OutboxDispatcher dispatcher, WebhookService webhooks, NotificationDispatcher notifications,
-                            ExpirationService expirations) {
+                            ExpirationService expirations, WebhookOrphans orphelins) {
+        this.orphelins = orphelins;
         this.dispatcher = dispatcher;
         this.webhooks = webhooks;
         this.notifications = notifications;
@@ -42,8 +45,9 @@ public class OutboxScheduling {
     }
 
     /**
-     * Quatre étapes, dans cet ordre : le dispatcher enregistre des références opérateur ; la réconciliation
-     * applique les webhooks arrivés avant elles ; les paiements non validés à temps expirent ; puis les
+     * Cinq étapes, dans cet ordre : le dispatcher enregistre des références opérateur ; la réconciliation
+     * applique les webhooks arrivés avant elles ; ceux qui attendent en vain depuis trop longtemps sont
+     * archivés comme orphelins ; les paiements non validés à temps expirent ; puis les
      * notifications aux marchands partent, y compris celles que les étapes précédentes viennent de créer. Chacune est protégée séparément : la panne de
      * l'une ne doit pas empêcher les autres.
      */
@@ -60,6 +64,11 @@ public class OutboxScheduling {
             webhooks.reconcilierAnticipes();
         } catch (RuntimeException e) {
             log.error("Réconciliation des webhooks anticipés en échec", e);
+        }
+        try {
+            orphelins.archiverOrphelins(); // après la réconciliation : ce qu'elle vient d'appliquer n'est plus en attente
+        } catch (RuntimeException e) {
+            log.error("Archivage des webhooks orphelins en échec", e);
         }
         try {
             expirations.expirerEchus();

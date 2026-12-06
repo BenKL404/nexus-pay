@@ -22,6 +22,11 @@ nexuspay:
     # À fournir par variables d'environnement en production.
     tmoney-secret: ${TMONEY_WEBHOOK_SECRET:dev-tmoney-secret}
     flooz-secret: ${FLOOZ_WEBHOOK_SECRET:dev-flooz-secret}
+  # Webhooks mis de côté faute de paiement : archivés comme orphelins après ce délai (voir WebhookOrphans).
+  # Doit dépasser la fenêtre de reprise de l'outbox (vérifié au démarrage).
+  webhook-inbox:
+    orphan-after: PT1H
+    batch-size: 100
   # Appels opérateur hors transaction (voir OutboxProperties pour le sens de chaque réglage).
   outbox:
     poll-interval: PT1S

@@ -2499,7 +2499,7 @@
       "gridPos": {
         "x": 0,
         "y": 61,
-        "w": 8,
+        "w": 7,
         "h": 8
       },
       "fieldConfig": {
@@ -2670,9 +2670,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
+        "x": 7,
         "y": 61,
-        "w": 8,
+        "w": 7,
         "h": 8
       },
       "fieldConfig": {
@@ -2728,9 +2728,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
+        "x": 14,
         "y": 61,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "fieldConfig": {
@@ -2785,6 +2785,69 @@
         }
       ],
       "id": 38
+    },
+    {
+      "type": "stat",
+      "title": "Webhooks orphelins (24 h)",
+      "description": "Webhooks d'opérateur archivés faute de paiement portant leur référence après 1 h (table webhook_orphans, audit WEBHOOK_ORPHANED). Cause probable : appel abandonné par l'outbox mais traité par l'opérateur. Chaque cas est à investiguer ; doit rester à 0.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 61,
+        "w": 4,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(nexuspay_webhook_orphans_total[24h])) or vector(0)",
+          "legendFormat": ""
+        }
+      ],
+      "id": 70
     },
     {
       "type": "row",
