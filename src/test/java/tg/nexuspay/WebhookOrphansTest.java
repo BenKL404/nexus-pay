@@ -143,12 +143,14 @@ public class WebhookOrphansTest {
     void unWebhookSansPaiementEstArchiveApresLeDelaiPasAvant() throws Exception {
         String reference = referenceUnique();
         assertThat(webhook(reference, PaymentStatus.SUCCESS)).as("mis de côté").isEqualTo(202);
-        double avant = compteur();
 
         HORLOGE.avance(properties.orphanAfter().minusSeconds(1));
         archiverTout();
         assertThat(enAttente(reference)).as("une seconde avant le délai").isEqualTo(1);
         assertThat(archives(reference)).isEmpty();
+        // Relevé seulement maintenant : ce premier passage a archivé les webhooks plus anciens laissés par les
+        // autres classes de test (base partagée). Relevé avant lui, le compteur montait de 4 sur la CI.
+        double avant = compteur();
 
         HORLOGE.avance(Duration.ofSeconds(2));
         archiverTout();
