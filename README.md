@@ -15,6 +15,7 @@ Le projet met l'accent sur ce qu'on attend d'un système de paiement en banque :
 | Garantie | Comment |
 |---|---|
 | Accès cloisonné | Chaque marchand s'authentifie par une clé d'API (seule son empreinte SHA-256 est stockée) et ne voit que ses propres paiements ; ceux des autres répondent 404. |
+| Marchand notifié | À l'issue de chaque paiement, un `POST` signé (HMAC-SHA256 sur l'horodatage et le corps, secret propre au marchand) part vers son URL, avec reprise automatique et identifiant d'événement stable pour ignorer les doublons. |
 | Pas de double débit | En-tête `Idempotency-Key` obligatoire. La même requête rejouée renvoie le même paiement ; la même clé avec un autre contenu est refusée (422). Deux requêtes simultanées : la clé primaire en base fait échouer la seconde (409). |
 | Notifications authentiques | Les webhooks des opérateurs sont signés en HMAC-SHA256 sur le corps brut, comparés en temps constant. Signature invalide : 401. |
 | Statuts cohérents | `PENDING → SUCCESS / FAILED`, et un statut final ne change plus. Un webhook rejoué est ignoré ; un webhook contradictoire est refusé (409). |
@@ -103,7 +104,7 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 
 - [x] Paiement idempotent, webhooks signés, audit, tests
 - [x] Authentification des marchands (clé API + Spring Security)
-- [ ] Notifications au marchand (appel signé vers son URL, via l'outbox)
+- [x] Notifications au marchand (appel signé vers son URL, avec reprise automatique)
 - [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
 - [ ] Expiration des paiements restés `PENDING`
 - [ ] Rapprochement quotidien avec les relevés des opérateurs

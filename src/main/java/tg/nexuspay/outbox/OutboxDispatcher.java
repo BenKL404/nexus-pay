@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import tg.nexuspay.audit.AuditService;
 import tg.nexuspay.payment.Payment;
+import tg.nexuspay.notification.NotificationService;
 import tg.nexuspay.payment.PaymentMetrics;
 import tg.nexuspay.payment.PaymentRepository;
 import tg.nexuspay.payment.PaymentStatus;
@@ -97,10 +98,12 @@ public class OutboxDispatcher {
     private final OutboxProperties properties;
     private final MeterRegistry metrics;
     private final PaymentMetrics paymentMetrics;
+    private final NotificationService notificationsMarchands;
 
     public OutboxDispatcher(OutboxTaskRepository tasks, PaymentRepository payments, ProviderRegistry providers,
                             AuditService audit, TransactionTemplate tx, Clock clock, OutboxProperties properties,
-                            MeterRegistry metrics, PaymentMetrics paymentMetrics) {
+                            MeterRegistry metrics, PaymentMetrics paymentMetrics,
+                            NotificationService notificationsMarchands) {
         this.tasks = tasks;
         this.payments = payments;
         this.providers = providers;
@@ -110,6 +113,7 @@ public class OutboxDispatcher {
         this.properties = properties;
         this.metrics = metrics;
         this.paymentMetrics = paymentMetrics;
+        this.notificationsMarchands = notificationsMarchands;
     }
 
     /**
@@ -254,6 +258,7 @@ public class OutboxDispatcher {
             Payment payment = payments.findById(id).orElseThrow();
             payment.complete(PaymentStatus.FAILED, clock);
             paymentMetrics.termine(payment.getProvider(), PaymentStatus.FAILED, PaymentMetrics.Origine.ABANDON_OUTBOX);
+            notificationsMarchands.paiementTermine(payment);
             String raison = refus
                     ? "initiation refusée par l'opérateur : " + error
                     : "initiation abandonnée après " + attempt + " tentatives : " + error;

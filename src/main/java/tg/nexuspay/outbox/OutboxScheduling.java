@@ -6,6 +6,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+import tg.nexuspay.notification.NotificationDispatcher;
 import tg.nexuspay.webhook.WebhookService;
 
 /**
@@ -28,16 +29,19 @@ public class OutboxScheduling {
 
     private final OutboxDispatcher dispatcher;
     private final WebhookService webhooks;
+    private final NotificationDispatcher notifications;
 
-    public OutboxScheduling(OutboxDispatcher dispatcher, WebhookService webhooks) {
+    public OutboxScheduling(OutboxDispatcher dispatcher, WebhookService webhooks, NotificationDispatcher notifications) {
         this.dispatcher = dispatcher;
         this.webhooks = webhooks;
+        this.notifications = notifications;
     }
 
     /**
-     * Deux étapes, dans cet ordre : le dispatcher enregistre des références opérateur, puis la
-     * réconciliation applique les webhooks arrivés avant elles. Chacune est protégée séparément : la panne
-     * de l'une ne doit pas empêcher l'autre.
+     * Trois étapes, dans cet ordre : le dispatcher enregistre des références opérateur ; la réconciliation
+     * applique les webhooks arrivés avant elles ; puis les notifications aux marchands partent, y compris
+     * celles que les deux premières étapes viennent de créer. Chacune est protégée séparément : la panne de
+     * l'une ne doit pas empêcher les autres.
      */
     @Scheduled(fixedDelayString = "${nexuspay.outbox.poll-interval:PT1S}")
     public void run() {
@@ -52,6 +56,13 @@ public class OutboxScheduling {
             webhooks.reconcilierAnticipes();
         } catch (RuntimeException e) {
             log.error("Réconciliation des webhooks anticipés en échec", e);
+        }
+        // En dernier : les deux étapes précédentes peuvent faire passer des paiements en statut final, et
+        // donc créer des notifications à envoyer dès ce passage.
+        try {
+            notifications.dispatchDue();
+        } catch (RuntimeException e) {
+            log.error("Envoi des notifications aux marchands en échec", e);
         }
     }
 }

@@ -30,6 +30,15 @@ nexuspay:
     base-delay: PT2S
     max-delay: PT5M
     lease: PT30S
+  # Notifications aux marchands (voir NotificationProperties) : 8 tentatives sur environ 21 minutes.
+  notifications:
+    batch-size: 20
+    max-attempts: 8
+    base-delay: PT10S
+    max-delay: PT1H
+    connect-timeout: PT2S
+    deadline: PT10S
+    lease: PT30S
   # Opérateurs : "mock" (simulateur) tant que les accès sandbox ne sont pas disponibles.
   # En mode "http", base-url est obligatoire et deadline doit rester inférieur à outbox.lease.
   operators:
