@@ -16,6 +16,7 @@ import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.common.Hashing;
 import tg.nexuspay.payment.Payment;
 import tg.nexuspay.notification.NotificationService;
+import tg.nexuspay.payment.LateSuccessRecorder;
 import tg.nexuspay.payment.PaymentMetrics;
 import tg.nexuspay.payment.PaymentRepository;
 import tg.nexuspay.payment.PaymentStatus;
@@ -36,11 +37,12 @@ public class WebhookService {
     private final TransactionTemplate tx;
     private final PaymentMetrics metriques;
     private final NotificationService notificationsMarchands;
+    private final LateSuccessRecorder succesTardifs;
 
     public WebhookService(WebhookProperties properties, PaymentRepository payments,
                           AuditService audit, ObjectMapper objectMapper, Clock clock,
                           WebhookInbox inbox, TransactionTemplate tx, PaymentMetrics metriques,
-                          NotificationService notificationsMarchands) {
+                          NotificationService notificationsMarchands, LateSuccessRecorder succesTardifs) {
         this.properties = properties;
         this.payments = payments;
         this.audit = audit;
@@ -50,6 +52,7 @@ public class WebhookService {
         this.tx = tx;
         this.metriques = metriques;
         this.notificationsMarchands = notificationsMarchands;
+        this.succesTardifs = succesTardifs;
     }
 
     /** Ce qu'il est advenu d'une notification. */
@@ -94,6 +97,9 @@ public class WebhookService {
             return new Resultat.Applique(payment); // notification rejouée : rien à faire
         }
         if (payment.getStatus().isFinal()) {
+            if (payment.getExpiredAt() != null && notification.status() == PaymentStatus.SUCCESS) {
+                succesTardifs.signaler(payment, provider);
+            }
             log.warn("Webhook en conflit pour le paiement {} : statut actuel={}, reçu={}",
                     payment.getId(), payment.getStatus(), notification.status());
             throw new BusinessException(
@@ -162,6 +168,9 @@ public class WebhookService {
             return false; // déjà appliqué par un webhook arrivé ensuite
         }
         if (payment.getStatus().isFinal()) {
+            if (payment.getExpiredAt() != null && p.status() == PaymentStatus.SUCCESS) {
+                succesTardifs.signaler(payment, p.provider());
+            }
             // On ne lève pas : l'exception annulerait aussi le DELETE, et la notification reviendrait à chaque
             // passage. Le conflit est tracé, la notification retirée.
             audit.record("WEBHOOK_CONFLICT", payment.getId(), "webhook anticipé " + p.provider() + " status="

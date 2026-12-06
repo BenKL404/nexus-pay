@@ -106,7 +106,7 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 - [x] Authentification des marchands (clé API + Spring Security)
 - [x] Notifications au marchand (appel signé vers son URL, avec reprise automatique)
 - [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
-- [ ] Expiration des paiements restés `PENDING`
+- [x] Expiration des paiements restés `PENDING` (30 min, configurable) : `FAILED` avec `expiredAt`
 - [ ] Rapprochement quotidien avec les relevés des opérateurs
 - [~] Clients HTTP T-Money / Flooz : client générique prêt (délais, annulation, classement des erreurs, clé d'idempotence), activable par `TMONEY_MODE=http` / `FLOOZ_MODE=http`. Format des messages à adapter à la documentation sandbox, pas encore disponible
 - [x] Tests d'intégration PostgreSQL avec Testcontainers

@@ -32,7 +32,8 @@ public class PaymentMetrics implements MeterBinder {
     public enum Origine {
         WEBHOOK("webhook"),
         WEBHOOK_ANTICIPE("webhook_anticipe"),
-        ABANDON_OUTBOX("abandon_outbox");
+        ABANDON_OUTBOX("abandon_outbox"),
+        EXPIRATION("expiration");
 
         private final String etiquette;
 

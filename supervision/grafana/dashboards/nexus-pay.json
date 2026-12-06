@@ -1439,7 +1439,7 @@
       "gridPos": {
         "x": 0,
         "y": 26,
-        "w": 12,
+        "w": 9,
         "h": 8
       },
       "fieldConfig": {
@@ -1533,9 +1533,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 9,
         "y": 26,
-        "w": 12,
+        "w": 9,
         "h": 8
       },
       "fieldConfig": {
@@ -1590,6 +1590,132 @@
         }
       ],
       "id": 24
+    },
+    {
+      "type": "stat",
+      "title": "Paiements expirés (1 h)",
+      "description": "Paiements passés en FAILED faute de validation du client dans le délai (30 min par défaut). Une hausse soudaine peut signaler un problème chez l'opérateur (demandes qui n'arrivent pas sur les téléphones).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 26,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 20
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(nexuspay_payments_completed_total{origin=\"expiration\"}[1h])) or vector(0)",
+          "legendFormat": ""
+        }
+      ],
+      "id": 68
+    },
+    {
+      "type": "stat",
+      "title": "Validés après expiration (24 h)",
+      "description": "L'opérateur a confirmé un paiement déjà expiré : le client est débité mais le paiement reste FAILED. Chaque cas exige un remboursement manuel (audit LATE_SUCCESS_AFTER_EXPIRY). Doit rester à 0.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 30,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(nexuspay_payments_late_success_total[24h])) or vector(0)",
+          "legendFormat": ""
+        }
+      ],
+      "id": 69
     },
     {
       "type": "row",
