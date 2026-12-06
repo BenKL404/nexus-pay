@@ -30,6 +30,10 @@ nexuspay:
     base-delay: PT2S
     max-delay: PT5M
     lease: PT30S
+  # Un paiement transmis à l'opérateur et non validé par le client passe en FAILED après ce délai.
+  expiration:
+    delay: PT30M
+    batch-size: 100
   # Notifications aux marchands (voir NotificationProperties) : 8 tentatives sur environ 21 minutes.
   notifications:
     batch-size: 20

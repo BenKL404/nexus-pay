@@ -18,4 +18,18 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
                and p.providerReference is not null
             """)
     long countAwaitingCustomer(ProviderCode provider);
+
+    /**
+     * Paiements à expirer : toujours PENDING, <b>déjà transmis à l'opérateur</b> (référence connue), créés
+     * avant {@code limite}. Un paiement sans référence est encore entre les mains de l'outbox : l'expirer
+     * risquerait qu'il soit envoyé au client <em>après</em> son expiration.
+     */
+    @Query("""
+            select p.id from Payment p
+             where p.status = tg.nexuspay.payment.PaymentStatus.PENDING
+               and p.providerReference is not null
+               and p.createdAt < :limite
+             order by p.createdAt
+            """)
+    java.util.List<java.util.UUID> findExpirable(java.time.Instant limite, org.springframework.data.domain.Limit limit);
 }

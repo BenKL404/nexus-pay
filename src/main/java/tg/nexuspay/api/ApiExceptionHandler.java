@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -183,6 +184,17 @@ public class ApiExceptionHandler {
     public ProblemDetail conflict(DataIntegrityViolationException e) {
         return problem(HttpStatus.CONFLICT, "CONCURRENT_REQUEST",
                 "Une requête identique est en cours de traitement. Réessayez dans un instant.");
+    }
+
+    /**
+     * Deux modifications simultanées du même paiement (par exemple un webhook pendant son expiration) : le
+     * verrou optimiste ({@code @Version}) en fait échouer une. Sans ce gestionnaire, elle répondrait 500, comme
+     * une panne. C'est un conflit passager : 409, à réessayer.
+     */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ProblemDetail concurrentModification(OptimisticLockingFailureException e) {
+        return problem(HttpStatus.CONFLICT, "CONCURRENT_REQUEST",
+                "Le paiement a été modifié au même moment par une autre opération. Réessayez dans un instant.");
     }
 
     private static ProblemDetail problem(HttpStatus status, String code, String detail) {

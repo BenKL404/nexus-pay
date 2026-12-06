@@ -133,6 +133,31 @@ survivre à une opération annulée.
 checking : `attachProviderReference` et `complete` ne sont pas suivis d'un `save` explicite (y compris
 dans les `TransactionTemplate` de `OutboxDispatcher`).
 
+### Expiration des paiements
+
+`ExpirationService.expirerEchus` (troisième étape de `OutboxScheduling.run`, entre la réconciliation et les
+notifications) fait passer en `FAILED` les paiements `PENDING` **déjà transmis** (`providerReference` non
+nulle) créés depuis plus de `nexuspay.expiration.delay` (30 min). Pas de nouveau statut : `Payment.expire`
+passe par `complete` et renseigne `expiredAt` (migration `V7`, exposé dans `PaymentResponse`). Un paiement
+encore dans l'outbox n'expire jamais : il pourrait être envoyé au client après son expiration. Ce filtre
+est écrit deux fois (requête `findExpirable` et relecture dans la transaction) : un sabotage doit retirer
+les deux.
+
+Un webhook et l'expiration peuvent modifier le même paiement en même temps : c'est le **verrou optimiste**
+(`@Version` sur `Payment`) qui tranche. `ApiExceptionHandler` traduit `OptimisticLockingFailureException` en
+`409 CONCURRENT_REQUEST` (sans cela : 500) ; l'opérateur réessaie et trouve un statut final.
+
+**Validation tardive** (SUCCESS reçu pour un paiement expiré) : le paiement **reste `FAILED`** et
+l'opérateur reçoit le 409 habituel, mais `LateSuccessRecorder` trace l'anomalie (audit
+`LATE_SUCCESS_AFTER_EXPIRY` une seule fois par paiement, compteur `nexuspay_payments_late_success_total`,
+journal ERROR) pour un remboursement manuel. Il ouvre sa propre transaction (`REQUIRES_NEW`) : la
+transaction du webhook est annulée par l'exception du 409 et emporterait la trace. Appelé dans
+`WebhookService.handle` **et** `reconcilier`.
+
+Tests : [ExpirationTest](src/test/java/tg/nexuspay/ExpirationTest.java) (et sa variante PostgreSQL). Les deux
+courses sont **forcées** par `CountDownLatch` (une transaction suspendue pendant que l'autre valide) : une
+course libre ne prouvait rien, l'expirateur traitant d'abord les paiements plus anciens des autres tests.
+
 ### Notifications aux marchands
 
 Quand un paiement devient `SUCCESS` ou `FAILED`, `NotificationService.paiementTermine` écrit une
@@ -341,7 +366,7 @@ compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox 
 fait partie du contrat : **tout changement de point d'entrée, de champ, de code d'erreur, de statut HTTP ou
 de comportement observable doit le mettre à jour dans la même pull request.** Ses exemples de réponse ont
 été produits par l'API réelle ; en ajouter un, c'est le capturer sur l'application lancée, pas l'écrire de
-mémoire. Il documente aussi honnêtement les limites actuelles (pas d'expiration des `PENDING`, pas de
+mémoire. Il documente aussi honnêtement les limites actuelles (pas de
 renouvellement de clé, URL de notification non modifiable par commande) : les retirer du guide quand elles
 sont levées. Les récepteurs de notifications Python et Node.js du guide ont été exécutés tels quels contre
 l'application ; en cas de changement du format de signature, les ré-éprouver de la même façon.
@@ -433,6 +458,7 @@ port (sinon il passerait même si la configuration de production perdait la sép
 | `nexuspay_payments_awaiting_customer` | jauge | `provider` | `PaymentMetrics` ; transmis, en attente de validation du client (index `V4`) |
 | `nexuspay_webhook_inbox` | jauge | — | `WebhookInboxMetrics` ; webhooks en attente de leur référence |
 | `nexuspay_webhook_inbox_oldest_age_seconds` | jauge | — | `WebhookInboxMetrics` ; référence jamais apparue si elle grandit |
+| `nexuspay_payments_late_success_total` | compteur | `provider` | `LateSuccessRecorder` ; validé après expiration : **remboursement manuel**, doit rester à 0 |
 
 **Grafana** : `docker compose up -d` démarre Prometheus (qui lit `host.docker.internal:8081`) et Grafana
 (`http://localhost:3000`, consultation sans compte, admin/admin). Le tableau de bord est **provisionné**

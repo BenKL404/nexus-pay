@@ -15,11 +15,12 @@ public record PaymentResponse(
         String providerReference,
         PaymentStatus status,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        Instant expiredAt) {
 
     public static PaymentResponse from(Payment p) {
         return new PaymentResponse(p.getId(), p.getAmount(), p.getCurrency(), p.getProvider(),
                 p.getMerchantReference(), p.getProviderReference(), p.getStatus(),
-                p.getCreatedAt(), p.getUpdatedAt());
+                p.getCreatedAt(), p.getUpdatedAt(), p.getExpiredAt());
     }
 }

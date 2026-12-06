@@ -67,6 +67,10 @@ public class Payment {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /** Date d'expiration : renseignée seulement si le paiement est passé en FAILED par expiration. */
+    @Column(name = "expired_at")
+    private Instant expiredAt;
+
     @Version
     private Long version; // null tant que non persisté : Spring Data fait alors un INSERT, pas un merge
 
@@ -110,6 +114,17 @@ public class Payment {
         }
         this.status = newStatus;
         this.updatedAt = clock.instant();
+    }
+
+    /**
+     * Le client n'a pas validé à temps : le paiement passe en FAILED, avec sa date d'expiration.
+     * <p>
+     * FAILED et non un nouveau statut : un intégrateur sait déjà traiter FAILED, et la promesse « un statut
+     * final ne change plus » s'applique. {@code expiredAt} permet de distinguer l'expiration d'un refus.
+     */
+    public void expire(Clock clock) {
+        complete(PaymentStatus.FAILED, clock);
+        this.expiredAt = this.updatedAt;
     }
 
     /**
@@ -164,4 +179,5 @@ public class Payment {
     public PaymentStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
+    public Instant getExpiredAt() { return expiredAt; }
 }

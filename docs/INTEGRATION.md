@@ -66,7 +66,6 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 | Limite | Conséquence pour vous |
 |---|---|
 | **URL de notification fixée à la création du compte** | Pour la changer, contactez l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
-| **Un paiement `PENDING` n'expire jamais** | Si le client ne valide pas la demande sur son téléphone, le paiement reste `PENDING` indéfiniment. C'est à vous de décider au bout de combien de temps vous cessez d'attendre ([§ 11](#11-recommandations-dintégration)). |
 | **Pas d'annulation ni de remboursement** | Un paiement créé ne peut pas être annulé par l'API. |
 | **Pas de renouvellement de clé d'API** | Une clé ne peut pas être remplacée par l'API. En cas de perte ou de fuite, contactez l'équipe Nexus Pay, qui peut désactiver votre compte ([§ 4](#4-sauthentifier)). |
 | **Pas de recherche** | On ne peut retrouver un paiement que par l'identifiant `id` renvoyé à sa création, pas par votre référence de commande. Conservez cet `id`. |
@@ -100,9 +99,30 @@ Proposez à votre client de choisir son opérateur, ou déduisez-le du préfixe 
 |---|---|---|
 | `PENDING` | Paiement en cours : pas encore transmis à l'opérateur, ou en attente de la validation du client | Oui |
 | `SUCCESS` | Le client a validé, le paiement est réussi | **Non, définitif** |
-| `FAILED` | Le client a refusé, l'opérateur a refusé, ou l'opérateur est resté injoignable | **Non, définitif** |
+| `FAILED` | Le client a refusé, l'opérateur a refusé, l'opérateur est resté injoignable, ou **le client n'a pas validé dans les 30 minutes** (expiration, voir ci-dessous) | **Non, définitif** |
 
 Un paiement passe toujours de `PENDING` à `SUCCESS` ou à `FAILED`, une seule fois. Un statut final ne change plus jamais.
+
+### Expiration
+
+Un paiement transmis à l'opérateur que le client n'a **pas validé dans les 30 minutes** suivant sa création passe en `FAILED`. Son champ `expiredAt` indique alors la date d'expiration ; il vaut `null` pour tout autre paiement, ce qui permet de distinguer une expiration d'un refus. Vous recevez la notification `payment.failed` comme pour tout échec. Un paiement expiré (capturé avec un délai réduit à 20 secondes, d'où l'écart entre `createdAt` et `expiredAt`) :
+
+```json
+{
+  "id": "69947948-24dd-4d20-9ae3-8e1bd29c9479",
+  "amount": 5000,
+  "currency": "XOF",
+  "provider": "TMONEY",
+  "merchantReference": "CMD-1043",
+  "providerReference": "TM-470cf290-ca72-4607-b91a-50d15cdb7880",
+  "status": "FAILED",
+  "createdAt": "2026-12-06T20:21:24.731051Z",
+  "updatedAt": "2026-12-06T20:21:45.069339Z",
+  "expiredAt": "2026-12-06T20:21:45.069339Z"
+}
+```
+
+Si, exceptionnellement, l'opérateur confirme un paiement *après* son expiration, le paiement **reste `FAILED`** : la promesse de statut définitif est tenue. L'anomalie est signalée à l'équipe Nexus Pay, qui se charge du remboursement du client.
 
 ### Dates
 
@@ -223,7 +243,8 @@ Content-Type: application/json
   "providerReference": null,
   "status": "PENDING",
   "createdAt": "2026-12-02T09:38:25.932327124Z",
-  "updatedAt": "2026-12-02T09:38:25.932327124Z"
+  "updatedAt": "2026-12-02T09:38:25.932327124Z",
+  "expiredAt": null
 }
 ```
 
@@ -236,6 +257,7 @@ Content-Type: application/json
 | `providerReference` | Référence de la transaction chez l'opérateur. **`null` à la création** : l'opérateur est contacté juste après la réponse. Renseignée en général dans la seconde. |
 | `status` | Toujours `PENDING` à la création. |
 | `createdAt`, `updatedAt` | Date de création et de dernière modification. |
+| `expiredAt` | Date d'expiration si le paiement a expiré ([§ 3](#expiration)), sinon `null`. |
 
 Un `201` signifie que le paiement est **enregistré**, pas qu'il est réussi : le client n'a encore rien validé.
 
@@ -329,7 +351,8 @@ La réponse a le même format qu'à la création. Elle évolue ainsi :
   "providerReference": "TM-07b50d25-71f4-443c-ad5b-768af818e828",
   "status": "PENDING",
   "createdAt": "2026-12-02T09:38:25.932327Z",
-  "updatedAt": "2026-12-02T09:38:26.339434Z"
+  "updatedAt": "2026-12-02T09:38:26.339434Z",
+  "expiredAt": null
 }
 ```
 
@@ -353,13 +376,13 @@ La réponse a le même format qu'à la création. Elle évolue ainsi :
 | Validation par le client | le temps qu'il saisisse son code : de quelques secondes à quelques minutes |
 | Opérateur injoignable | Nexus Pay fait 5 tentatives espacées de 2, 4, 8 et 16 s, puis passe le paiement en `FAILED` : entre 30 s et 1 min 20 environ |
 | Refus explicite de l'opérateur (numéro inconnu…) | `FAILED` dès la première tentative, en quelques secondes |
-| Client qui ne valide jamais | **le paiement reste `PENDING`**, sans limite (voir [§ 2](#2-à-lire-avant-de-commencer--ce-que-lapi-ne-fait-pas-encore)) |
+| Client qui ne valide jamais | `FAILED` par expiration, **30 minutes** après la création (`expiredAt` renseigné) |
 
 Si vous recevez les notifications ([§ 8](#8-recevoir-les-notifications)), interroger reste utile pour afficher l'attente au client, et en secours si une notification n'arrive pas. Une stratégie raisonnable (à adapter à votre parcours d'achat) :
 
 1. Interrogez toutes les **2 secondes** pendant la première minute, en affichant au client « Validez le paiement sur votre téléphone ».
 2. Puis toutes les **10 secondes** jusqu'à **5 minutes**.
-3. Au-delà, considérez le paiement comme « non confirmé » dans votre interface, et vérifiez-le encore plus tard (par exemple par une tâche planifiée) : il peut toujours aboutir.
+3. Au-delà, considérez le paiement comme « non confirmé » dans votre interface, et vérifiez-le encore plus tard (par exemple par une tâche planifiée) : il aboutit, ou expire au plus tard 30 minutes après sa création.
 
 Arrêtez d'interroger dès que le statut est `SUCCESS` ou `FAILED` : il ne changera plus.
 
@@ -389,7 +412,7 @@ Arrêtez d'interroger dès que le statut est `SUCCESS` ou `FAILED` : il ne chang
 
 Quand un paiement atteint son statut final, Nexus Pay envoie un `POST` à **l'URL de notification de votre compte**, indiquée à sa création. Si votre compte n'en a pas, aucune notification n'est envoyée : vous devez interroger le paiement ([§ 7](#7-suivre-un-paiement)).
 
-Une notification est envoyée **une fois par paiement**, quand il devient `SUCCESS` ou `FAILED`, quelle qu'en soit la cause : validation ou refus du client, refus de l'opérateur, opérateur injoignable.
+Une notification est envoyée **une fois par paiement**, quand il devient `SUCCESS` ou `FAILED`, quelle qu'en soit la cause : validation ou refus du client, refus de l'opérateur, opérateur injoignable, expiration.
 
 ### Ce que vous recevez
 
@@ -399,30 +422,31 @@ Une vraie notification, telle que reçue :
 POST /notifications HTTP/1.1
 Host: 127.0.0.1:8092
 Content-Type: application/json
-Content-Length: 420
+Content-Length: 437
 User-Agent: NexusPay-Notifications/1
-X-NexusPay-Event-Id: 3cefd1b3-5c44-4067-bf13-4dbe69842706
+X-NexusPay-Event-Id: c4610ec2-75f1-4936-a76e-780ee7a3c5cc
 X-NexusPay-Event-Type: payment.succeeded
-Idempotency-Key: 3cefd1b3-5c44-4067-bf13-4dbe69842706
-X-NexusPay-Timestamp: 1796586852
-X-NexusPay-Signature: v1=df398508d531c22fc6d8bf9357793545cdc0780ace34f6cd5bce2e8351eb9a1c
+Idempotency-Key: c4610ec2-75f1-4936-a76e-780ee7a3c5cc
+X-NexusPay-Timestamp: 1796588486
+X-NexusPay-Signature: v1=4d5bcfbfd1beb0375a290b43f2fd67fd18f74bb34cd68954fc590ae55ccac87f
 ```
 
 ```json
 {
-  "id": "3cefd1b3-5c44-4067-bf13-4dbe69842706",
+  "id": "c4610ec2-75f1-4936-a76e-780ee7a3c5cc",
   "type": "payment.succeeded",
-  "createdAt": "2026-12-06T19:54:11.276308484Z",
+  "createdAt": "2026-12-06T20:21:26.799251161Z",
   "data": {
-    "id": "2652c7db-771c-40e7-8b29-bae0a69c7426",
+    "id": "4bce61ce-8f5f-400b-9a47-05b8111175b9",
     "amount": 5000,
     "currency": "XOF",
     "provider": "TMONEY",
     "merchantReference": "CMD-1042",
-    "providerReference": "TM-0e034205-52c3-40da-a5e2-a39b450d554e",
+    "providerReference": "TM-88a8ecd7-a352-4ed1-9a6f-9fc4e8514135",
     "status": "SUCCESS",
-    "createdAt": "2026-12-06T19:54:10.109062Z",
-    "updatedAt": "2026-12-06T19:54:11.269135160Z"
+    "createdAt": "2026-12-06T20:21:24.683898Z",
+    "updatedAt": "2026-12-06T20:21:26.796051823Z",
+    "expiredAt": null
   }
 }
 ```
@@ -589,6 +613,8 @@ Renvoie les étapes du paiement, de la plus ancienne à la plus récente. Utile 
 | `PROVIDER_INITIATION_FAILED` | Échec d'une tentative de transmission ; une nouvelle tentative suit |
 | `PAYMENT_SUCCESS` | Paiement réussi |
 | `PAYMENT_FAILED` | Paiement échoué (refus, ou opérateur injoignable après 5 tentatives) |
+| `PAYMENT_EXPIRED` | Paiement passé en `FAILED` faute de validation par le client dans le délai |
+| `LATE_SUCCESS_AFTER_EXPIRY` | L'opérateur a confirmé le paiement après son expiration ; il reste `FAILED`, l'équipe Nexus Pay rembourse le client |
 | `MERCHANT_NOTIFIED` | Notification de l'issue délivrée à votre URL |
 | `MERCHANT_NOTIFICATION_FAILED` | Notification abandonnée après 8 tentatives ; le paiement reste valable |
 | `WEBHOOK_CONFLICT` | L'opérateur a envoyé une notification contradictoire, ignorée : le statut affiché reste valable |
@@ -653,7 +679,7 @@ Exemples de messages de validation :
 
 **Vérifiez le montant** du paiement `SUCCESS` avant de livrer : comparez `amount` à celui de la commande.
 
-**Prévoyez le cas `PENDING` prolongé** dans votre interface : un client peut ignorer la demande sur son téléphone. Proposez-lui de relancer un **nouveau** paiement (nouvelle clé), et continuez de vérifier l'ancien : les deux pourraient aboutir. Si cela arrive, vous devrez rembourser l'un d'eux par vos propres moyens (l'API ne le permet pas encore).
+**Prévoyez le cas `PENDING` prolongé** dans votre interface : un client peut ignorer la demande sur son téléphone, et le paiement n'expire qu'au bout de 30 minutes. Si vous lui proposez de relancer un **nouveau** paiement (nouvelle clé) avant cette échéance, continuez de suivre l'ancien : les deux pourraient aboutir. Si cela arrive, vous devrez rembourser l'un d'eux par vos propres moyens (l'API ne le permet pas encore). Attendre l'expiration de l'ancien avant d'en proposer un nouveau évite ce cas.
 
 **Gardez votre propre trace** : `id`, `Idempotency-Key`, `merchantReference` et statut final. Elle servira au rapprochement comptable.
 
@@ -669,7 +695,7 @@ Exemples de messages de validation :
 - [ ] Le numéro est normalisé en `+228XXXXXXXX` et cohérent avec l'opérateur choisi.
 - [ ] L'`id` de chaque paiement est conservé.
 - [ ] La commande n'est livrée qu'au statut `SUCCESS`, après vérification du montant.
-- [ ] Le cas d'un paiement qui reste `PENDING` est prévu dans l'interface.
+- [ ] Le cas d'un paiement qui reste `PENDING` jusqu'à 30 minutes, puis expire en `FAILED`, est prévu dans l'interface.
 - [ ] Les notifications sont vérifiées : signature en temps constant, horodatage de moins de 5 minutes, corps lu en octets bruts.
 - [ ] Les notifications en double (même `id`) sont ignorées, avec une réponse `2xx`.
 - [ ] L'URL de notification répond en moins de 10 secondes et en `https`.
@@ -711,7 +737,7 @@ La commande s'arrête d'elle-même, sans démarrer de serveur. Ajoutez la même 
 export NEXUSPAY_API_KEY="np_…"     # la clé affichée
 ```
 
-En local, les opérateurs sont **simulés** : la demande est « transmise » immédiatement, mais aucun client ne la validera, et le paiement reste `PENDING`. Pour simuler la validation du client, envoyez la notification que l'opérateur enverrait, signée avec le secret de développement :
+En local, les opérateurs sont **simulés** : la demande est « transmise » immédiatement, mais aucun client ne la validera, et le paiement reste `PENDING` jusqu'à son expiration, 30 minutes plus tard. Pour simuler la validation du client, envoyez la notification que l'opérateur enverrait, signée avec le secret de développement :
 
 ```bash
 REF="TM-07b50d25-71f4-443c-ad5b-768af818e828"     # providerReference lue par GET
