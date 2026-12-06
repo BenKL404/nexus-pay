@@ -67,7 +67,7 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 |---|---|
 | **URL de notification non modifiable par l'API** | Pour la changer, demandez-le à l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
 | **Pas d'annulation ni de remboursement** | Un paiement créé ne peut pas être annulé par l'API. |
-| **Pas de renouvellement de clé d'API** | Une clé ne peut pas être remplacée par l'API. En cas de perte ou de fuite, contactez l'équipe Nexus Pay, qui peut désactiver votre compte ([§ 4](#4-sauthentifier)). |
+| **Clé d'API renouvelable seulement sur demande, sans période de transition** | L'équipe Nexus Pay remplace la clé à votre demande ; l'ancienne est refusée **dès le remplacement**. Prévoyez de déployer la nouvelle clé aussitôt ([§ 4](#4-sauthentifier)). |
 
 ---
 
@@ -154,7 +154,7 @@ Ces deux valeurs ne vous sont communiquées **qu'une seule fois**. Nexus Pay ne 
 
 - **Utilisez-la uniquement depuis votre serveur.** Placée dans une page web ou une application mobile, n'importe qui pourrait l'extraire.
 - **Rangez-la dans un gestionnaire de secrets ou une variable d'environnement**, jamais dans le code source ni dans un dépôt Git.
-- **En cas de fuite, prévenez immédiatement l'équipe Nexus Pay** : la clé donne accès à tous les paiements de votre compte. Il n'existe pas encore de renouvellement de clé ; l'équipe peut désactiver le compte.
+- **En cas de fuite, prévenez immédiatement l'équipe Nexus Pay** : la clé donne accès à tous les paiements de votre compte. L'équipe vous remet une nouvelle clé ; l'ancienne est refusée (`401`) dès cet instant, sans période de transition : déployez la nouvelle aussitôt. L'équipe peut aussi désactiver le compte, puis le réactiver. Un compte désactivé continue de recevoir les notifications de ses paiements en cours.
 
 ### Exemple
 

@@ -46,6 +46,14 @@ Créer un compte marchand (affiche sa clé d'API, une seule fois) :
 java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique" [--url-notification=https://…]
 ```
 
+Renouveler la clé d'API d'un compte (l'ancienne est refusée aussitôt), le désactiver ou le réactiver :
+
+```bash
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --renouveler-cle=<id du marchand>
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --desactiver-marchand=<id du marchand>
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --reactiver-marchand=<id du marchand>
+```
+
 Changer l'URL de notification d'un compte (les notifications en attente suivent) :
 
 ```bash

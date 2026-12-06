@@ -215,8 +215,15 @@ Règles à respecter :
 seule fois. **Changement d'URL** : `--changer-url-notification=<id> --url-notification=https://…` (même
 validation qu'à la création, audit `MERCHANT_NOTIFICATION_URL_CHANGED` sans `payment_id` et réduit aux **hôtes** :
 une URL peut porter un jeton). Toute nouvelle option de commande doit être ajoutée à
-`MerchantAdminCommand.COMMANDES`, sinon `main` démarre le serveur web. Pas encore de commande pour désactiver un
-compte ou renouveler une clé : `UPDATE merchants SET active = false`.
+`MerchantAdminCommand.COMMANDES`, sinon `main` démarre le serveur web ; une seule commande par appel.
+
+**Clé et état du compte** : `--renouveler-cle=<id>` remplace la clé **sans période de recouvrement** (l'ancienne
+est refusée dès la validation : `ApiKeyAuthenticationFilter` interroge la base à chaque requête, aucun cache) ;
+la nouvelle clé n'est affichée que sur la sortie standard, l'audit `MERCHANT_API_KEY_RENEWED` ne garde que les
+préfixes. `--desactiver-marchand=<id>` / `--reactiver-marchand=<id>` : audit seulement si l'état change. Un compte
+désactivé reçoit `401` mais ses paiements en cours sont **toujours traités et notifiés** (aucun filtre sur
+`active` hors authentification ; vérifié par `NotificationTest`). La rotation planifiée avec recouvrement
+(plusieurs clés valides) reste à faire : issue #9.
 
 **Tests** : les marchands de test A, B et C (désactivé) sont créés par la migration **de test**
 `src/test/resources/db/migration/V5_1__marchands_de_test.sql` (absente du jar) ; leurs clés sont dans
@@ -378,8 +385,8 @@ compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox 
 fait partie du contrat : **tout changement de point d'entrée, de champ, de code d'erreur, de statut HTTP ou
 de comportement observable doit le mettre à jour dans la même pull request.** Ses exemples de réponse ont
 été produits par l'API réelle ; en ajouter un, c'est le capturer sur l'application lancée, pas l'écrire de
-mémoire. Il documente aussi honnêtement les limites actuelles (pas de
-renouvellement de clé, URL de notification non modifiable par l'API) : les retirer du guide quand elles
+mémoire. Il documente aussi honnêtement les limites actuelles (renouvellement
+de clé sans période de transition, URL de notification non modifiable par l'API) : les retirer du guide quand elles
 sont levées. Les récepteurs de notifications Python et Node.js du guide ont été exécutés tels quels contre
 l'application ; en cas de changement du format de signature, les ré-éprouver de la même façon.
 

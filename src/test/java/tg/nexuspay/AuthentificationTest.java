@@ -274,6 +274,69 @@ public class AuthentificationTest {
                 .isEqualTo("https://yao.example/notifications");
     }
 
+    private String commande(String... args) {
+        ByteArrayOutputStream capture = new ByteArrayOutputStream();
+        new MerchantAdminCommand(merchantService, new PrintStream(capture, true, StandardCharsets.UTF_8))
+                .run(new DefaultApplicationArguments(args));
+        return capture.toString(StandardCharsets.UTF_8);
+    }
+
+    private List<String> auditMarchand(UUID id) {
+        return jdbc.queryForList("select action || ' ' || details from audit_events where action like 'MERCHANT%' and details like ? order by id",
+                String.class, "merchant=" + id + "%");
+    }
+
+    @Test
+    void renouvelerLaCleRefuseLAncienneImmediatementEtAccepteLaNouvelle() throws Exception {
+        MerchantService.NouveauMarchand n = merchantService.creer("Boutique Kossi", null);
+        String ancienne = n.cleApi();
+        creer(MarchandsDeTest.bearer(ancienne), UUID.randomUUID().toString(), "K-1").andExpect(status().isCreated());
+
+        String affiche = commande("--renouveler-cle=" + n.marchand().getId());
+
+        Matcher m = Pattern.compile("nouvelle clé d'API\\s+: (np_\\S+)").matcher(affiche);
+        assertThat(m.find()).as("nouvelle clé affichée").isTrue();
+        String nouvelle = m.group(1);
+        assertThat(nouvelle).isNotEqualTo(ancienne);
+        assertThat(affiche).contains(ancienne.substring(0, 11) + "… refusée dès maintenant").doesNotContain(ancienne);
+        refuse401(creer(MarchandsDeTest.bearer(ancienne), UUID.randomUUID().toString(), "K-2"));
+        creer(MarchandsDeTest.bearer(nouvelle), UUID.randomUUID().toString(), "K-3").andExpect(status().isCreated());
+
+        assertThat(auditMarchand(n.marchand().getId())).singleElement().asString()
+                .startsWith("MERCHANT_API_KEY_RENEWED")
+                .contains(ancienne.substring(0, 11), nouvelle.substring(0, 11))
+                .as("jamais une clé complète dans l'audit").doesNotContain(ancienne, nouvelle);
+        assertThat(jdbc.queryForObject("select count(*) from merchants where api_key_hash = ?", Long.class,
+                Hashing.sha256Hex(nouvelle))).as("seule l'empreinte est en base").isEqualTo(1);
+    }
+
+    @Test
+    void desactiverPuisReactiverUnCompte() throws Exception {
+        MerchantService.NouveauMarchand n = merchantService.creer("Boutique Abla", null);
+        UUID id = n.marchand().getId();
+        String parN = MarchandsDeTest.bearer(n.cleApi());
+
+        assertThat(commande("--desactiver-marchand=" + id)).contains("désactivé : sa clé d'API est refusée (401)");
+        refuse401(creer(parN, UUID.randomUUID().toString(), "A-1"));
+        assertThat(commande("--desactiver-marchand=" + id)).contains("était déjà désactivé : rien n'a changé");
+
+        assertThat(commande("--reactiver-marchand=" + id)).contains("réactivé");
+        creer(parN, UUID.randomUUID().toString(), "A-2").andExpect(status().isCreated());
+
+        assertThat(auditMarchand(id)).as("la commande sans effet n'est pas auditée")
+                .containsExactly("MERCHANT_DEACTIVATED merchant=" + id, "MERCHANT_REACTIVATED merchant=" + id);
+    }
+
+    @Test
+    void lesCommandesDeCompteRefusentUnIdentifiantInvalideOuDeuxCommandesALaFois() {
+        UUID id = merchantService.creer("Boutique Edem", null).marchand().getId();
+        assertThatThrownBy(() -> commande("--renouveler-cle=pas-un-uuid")).hasMessageContaining("UUID");
+        assertThatThrownBy(() -> commande("--desactiver-marchand=" + UUID.randomUUID())).hasMessageContaining("Aucun marchand");
+        assertThatThrownBy(() -> commande("--desactiver-marchand=" + id, "--renouveler-cle=" + id))
+                .hasMessageContaining("Une seule commande à la fois");
+        assertThat(auditMarchand(id)).isEmpty();
+    }
+
     @Test
     void desParametresInvalidesSontRefuses() {
         assertThatThrownBy(() -> merchantService.creer(" ", null)).isInstanceOf(IllegalArgumentException.class);
