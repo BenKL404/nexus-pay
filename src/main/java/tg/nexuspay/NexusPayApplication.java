@@ -20,7 +20,7 @@ public class NexusPayApplication {
 
     public static void main(String[] args) {
         SpringApplication application = new SpringApplication(NexusPayApplication.class);
-        if (Arrays.stream(args).anyMatch(a -> a.startsWith("--" + MerchantAdminCommand.OPTION))) {
+        if (Arrays.stream(args).anyMatch(a -> MerchantAdminCommand.COMMANDES.stream().anyMatch(c -> a.startsWith("--" + c)))) {
             // Commande d'administration : pas de serveur web ni de tâche de fond, puis on s'arrête.
             application.setWebApplicationType(WebApplicationType.NONE);
             application.setDefaultProperties(Map.of("nexuspay.outbox.scheduling-enabled", "false"));

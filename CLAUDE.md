@@ -177,7 +177,8 @@ chaque tentative ; `X-NexusPay-Signature: v1=<hex HMAC-SHA256(secret, horodatage
 `X-NexusPay-Timestamp` en secondes Unix ; **HTTP/1.1 imposé** (sans cela, le client Java envoie
 `Upgrade: h2c` sur `http://`, constaté en capture) ; redirections non suivies ; délai global + `cancel(true)`.
 `NotificationProperties` refuse au démarrage un `deadline` ≥ `lease` (contrôle dans le constructeur du record).
-L'URL et le secret sont relus à chaque envoi. Pas encore de commande pour changer l'URL d'un compte.
+L'URL et le secret sont relus à chaque envoi : un changement d'URL vaut aussi pour les notifications en attente
+(vérifié par `NotificationTest`). Pas encore de renouvellement du secret (issue #10).
 
 Tests : [NotificationTest](src/test/java/tg/nexuspay/NotificationTest.java) (et sa variante PostgreSQL) crée un
 marchand par test, pointant vers un `FauxOperateur` **statique fermé à l'arrêt de la JVM** — pas par un
@@ -209,8 +210,11 @@ Règles à respecter :
 **Création d'un compte** : `java -jar …jar --creer-marchand="Nom" [--url-notification=https://…]`.
 `NexusPayApplication.main` détecte l'option, démarre **sans serveur web ni tâche de fond**, et
 `MerchantAdminCommand` affiche la clé et le secret sur la sortie standard (jamais dans les journaux), une
-seule fois. Pas encore de commande pour désactiver un compte ou renouveler une clé : `UPDATE merchants
-SET active = false`.
+seule fois. **Changement d'URL** : `--changer-url-notification=<id> --url-notification=https://…` (même
+validation qu'à la création, audit `MERCHANT_NOTIFICATION_URL_CHANGED` sans `payment_id` et réduit aux **hôtes** :
+une URL peut porter un jeton). Toute nouvelle option de commande doit être ajoutée à
+`MerchantAdminCommand.COMMANDES`, sinon `main` démarre le serveur web. Pas encore de commande pour désactiver un
+compte ou renouveler une clé : `UPDATE merchants SET active = false`.
 
 **Tests** : les marchands de test A, B et C (désactivé) sont créés par la migration **de test**
 `src/test/resources/db/migration/V5_1__marchands_de_test.sql` (absente du jar) ; leurs clés sont dans
@@ -367,7 +371,7 @@ fait partie du contrat : **tout changement de point d'entrée, de champ, de code
 de comportement observable doit le mettre à jour dans la même pull request.** Ses exemples de réponse ont
 été produits par l'API réelle ; en ajouter un, c'est le capturer sur l'application lancée, pas l'écrire de
 mémoire. Il documente aussi honnêtement les limites actuelles (pas de
-renouvellement de clé, URL de notification non modifiable par commande) : les retirer du guide quand elles
+renouvellement de clé, URL de notification non modifiable par l'API) : les retirer du guide quand elles
 sont levées. Les récepteurs de notifications Python et Node.js du guide ont été exécutés tels quels contre
 l'application ; en cas de changement du format de signature, les ré-éprouver de la même façon.
 

@@ -5,8 +5,10 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tg.nexuspay.audit.AuditService;
 import tg.nexuspay.common.Hashing;
 
 /**
@@ -33,10 +35,12 @@ public class MerchantService {
     }
 
     private final MerchantRepository merchants;
+    private final AuditService audit;
     private final Clock clock;
 
-    public MerchantService(MerchantRepository merchants, Clock clock) {
+    public MerchantService(MerchantRepository merchants, AuditService audit, Clock clock) {
         this.merchants = merchants;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -46,10 +50,7 @@ public class MerchantService {
             throw new IllegalArgumentException("Le nom du marchand doit faire de 1 à 100 caractères.");
         }
         if (urlNotification != null && !urlNotification.isBlank()) {
-            URI url = URI.create(urlNotification);
-            if (!"https".equals(url.getScheme()) && !"http".equals(url.getScheme()) || url.getHost() == null) {
-                throw new IllegalArgumentException("L'URL de notification doit être une URL http(s) complète.");
-            }
+            verifierUrl(urlNotification);
         } else {
             urlNotification = null;
         }
@@ -59,6 +60,44 @@ public class MerchantService {
                 urlNotification, secret, clock);
         merchants.save(m);
         return new NouveauMarchand(m, cle, secret);
+    }
+
+    /**
+     * Change l'URL de notification d'un marchand. Les notifications encore en attente de reprise partiront
+     * vers la nouvelle URL : {@code NotificationDispatcher} la relit à chaque envoi.
+     * <p>
+     * L'audit ne garde que l'hôte des deux URL : une URL peut contenir un jeton (chemin ou paramètre) que le
+     * marchand utilise pour authentifier nos appels.
+     */
+    @Transactional
+    public Merchant changerUrlNotification(UUID merchantId, String urlNotification) {
+        if (urlNotification == null || urlNotification.isBlank()) {
+            throw new IllegalArgumentException("La nouvelle URL de notification est obligatoire.");
+        }
+        URI nouvelle = verifierUrl(urlNotification);
+        Merchant m = merchants.findById(merchantId)
+                .orElseThrow(() -> new IllegalArgumentException("Aucun marchand avec l'identifiant " + merchantId + "."));
+        String ancienHote = m.getNotificationUrl() == null ? "(aucune)" : URI.create(m.getNotificationUrl()).getHost();
+        m.changerUrlNotification(urlNotification);
+        audit.record("MERCHANT_NOTIFICATION_URL_CHANGED", null,
+                "merchant=" + merchantId + " hôte " + ancienHote + " -> " + nouvelle.getHost());
+        return m;
+    }
+
+    private static URI verifierUrl(String urlNotification) {
+        URI url;
+        try {
+            url = URI.create(urlNotification);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("L'URL de notification doit être une URL http(s) complète.");
+        }
+        if (!"https".equals(url.getScheme()) && !"http".equals(url.getScheme()) || url.getHost() == null) {
+            throw new IllegalArgumentException("L'URL de notification doit être une URL http(s) complète.");
+        }
+        if (urlNotification.length() > 500) {
+            throw new IllegalArgumentException("L'URL de notification ne doit pas dépasser 500 caractères.");
+        }
+        return url;
     }
 
     /** Marchand actif correspondant à une clé d'API présentée, si elle est valide. */

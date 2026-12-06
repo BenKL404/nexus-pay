@@ -65,7 +65,7 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 
 | Limite | Conséquence pour vous |
 |---|---|
-| **URL de notification fixée à la création du compte** | Pour la changer, contactez l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
+| **URL de notification non modifiable par l'API** | Pour la changer, demandez-le à l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
 | **Pas d'annulation ni de remboursement** | Un paiement créé ne peut pas être annulé par l'API. |
 | **Pas de renouvellement de clé d'API** | Une clé ne peut pas être remplacée par l'API. En cas de perte ou de fuite, contactez l'équipe Nexus Pay, qui peut désactiver votre compte ([§ 4](#4-sauthentifier)). |
 | **Pas de recherche** | On ne peut retrouver un paiement que par l'identifiant `id` renvoyé à sa création, pas par votre référence de commande. Conservez cet `id`. |
@@ -410,7 +410,7 @@ Arrêtez d'interroger dès que le statut est `SUCCESS` ou `FAILED` : il ne chang
 
 ## 8. Recevoir les notifications
 
-Quand un paiement atteint son statut final, Nexus Pay envoie un `POST` à **l'URL de notification de votre compte**, indiquée à sa création. Si votre compte n'en a pas, aucune notification n'est envoyée : vous devez interroger le paiement ([§ 7](#7-suivre-un-paiement)).
+Quand un paiement atteint son statut final, Nexus Pay envoie un `POST` à **l'URL de notification de votre compte**, indiquée à sa création. L'équipe Nexus Pay peut la changer à votre demande : le changement est immédiat, et les notifications encore en attente de nouvelle tentative partent vers la nouvelle URL. Si votre compte n'en a pas, aucune notification n'est envoyée : vous devez interroger le paiement ([§ 7](#7-suivre-un-paiement)).
 
 Une notification est envoyée **une fois par paiement**, quand il devient `SUCCESS` ou `FAILED`, quelle qu'en soit la cause : validation ou refus du client, refus de l'opérateur, opérateur injoignable, expiration.
 

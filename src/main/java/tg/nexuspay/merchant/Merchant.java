@@ -103,6 +103,11 @@ public class Merchant implements Persistable<UUID> {
         return Objects.hashCode(getId());
     }
 
+    /** Nouvelle URL, déjà validée par {@code MerchantService}. Relue à chaque envoi : vaut aussi pour les notifications en attente. */
+    void changerUrlNotification(String url) {
+        this.notificationUrl = url;
+    }
+
     @Override
     public UUID getId() { return id; }
     public String getName() { return name; }

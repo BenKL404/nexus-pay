@@ -237,6 +237,28 @@ public class NotificationTest {
         assertThat(audit(c.paiement())).last().isEqualTo("MERCHANT_NOTIFIED");
     }
 
+    /**
+     * Le marchand déménage pendant qu'une notification attend sa reprise : l'URL est relue à chaque envoi,
+     * la tentative suivante part donc vers la nouvelle adresse, avec le même identifiant.
+     */
+    @Test
+    void apresUnChangementDUrlLaNotificationEnAttentePartVersLaNouvelleAdresse() {
+        Contexte c = paiementTransmis(true);
+        webhookOperateur(c.reference(), PaymentStatus.SUCCESS);
+        MerchantNotification n = notification(c.paiement());
+        String evenement = n.getId().toString();
+        MARCHAND.pour(evenement, FauxOperateur.repond(503, ""));
+        assertThat(passage(n.getId())).singleElement().isInstanceOf(Outcome.RetryScheduled.class);
+
+        merchantService.changerUrlNotification(c.marchand(), MARCHAND.url() + "/nouvelle-adresse");
+        MARCHAND.pour(evenement, FauxOperateur.repond(204, ""));
+        HORLOGE.avance(properties.backoff(1));
+
+        assertThat(passage(n.getId())).singleElement().isInstanceOf(Outcome.Delivered.class);
+        assertThat(MARCHAND.recuesPour(evenement)).extracting(FauxOperateur.Requete::chemin)
+                .containsExactly("/notifications", "/nouvelle-adresse");
+    }
+
     @Test
     void uneSignatureFausseOuUnCorpsModifieNeSeVerifientPas() {
         String corps = "{\"id\":\"e1\"}";
