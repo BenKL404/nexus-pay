@@ -122,6 +122,18 @@ public class ExpirationTest {
         return id;
     }
 
+    /**
+     * Un passage n'expire que {@code batch-size} paiements, les plus anciens d'abord. La base étant partagée,
+     * ceux des autres classes de test peuvent remplir le lot avant d'atteindre celui du test (constaté quand
+     * {@code RechercheParReferenceTest} a créé 101 paiements) : boucler jusqu'à épuisement, comme pour
+     * {@code dispatchDue()}.
+     */
+    private void expirerTout() {
+        while (expiration.expirerEchus() > 0) {
+            // lot suivant
+        }
+    }
+
     private Payment paiement(UUID id) {
         return payments.findById(id).orElseThrow();
     }
@@ -149,11 +161,11 @@ public class ExpirationTest {
         double issuesAvant = compteur("nexuspay.payments.completed", "provider", "TMONEY", "status", "FAILED", "origin", "expiration");
 
         HORLOGE.avance(properties.delay().minusSeconds(1));
-        expiration.expirerEchus();
+        expirerTout();
         assertThat(paiement(id).getStatus()).as("une seconde avant le délai").isEqualTo(PaymentStatus.PENDING);
 
         HORLOGE.avance(Duration.ofSeconds(2));
-        expiration.expirerEchus();
+        expirerTout();
 
         Payment p = paiement(id);
         assertThat(p.getStatus()).isEqualTo(PaymentStatus.FAILED);
@@ -169,7 +181,7 @@ public class ExpirationTest {
         UUID id = creer(MarchandsDeTest.A);
 
         HORLOGE.avance(properties.delay().plusMinutes(10));
-        expiration.expirerEchus();
+        expirerTout();
 
         assertThat(paiement(id).getStatus()).isEqualTo(PaymentStatus.PENDING);
         assertThat(paiement(id).getExpiredAt()).isNull();
@@ -181,7 +193,7 @@ public class ExpirationTest {
         webhook(id, PaymentStatus.SUCCESS);
 
         HORLOGE.avance(properties.delay().plusMinutes(10));
-        expiration.expirerEchus();
+        expirerTout();
 
         assertThat(paiement(id).getStatus()).isEqualTo(PaymentStatus.SUCCESS);
         assertThat(paiement(id).getExpiredAt()).isNull();
@@ -194,7 +206,7 @@ public class ExpirationTest {
         UUID id = transmis(marchand);
 
         HORLOGE.avance(properties.delay().plusSeconds(1));
-        expiration.expirerEchus();
+        expirerTout();
 
         assertThat(notifications.findByPaymentIdOrderByCreatedAt(id)).singleElement()
                 .satisfies(n -> assertThat(n.getEventType()).isEqualTo("payment.failed"));
@@ -206,7 +218,7 @@ public class ExpirationTest {
         mvc.perform(get("/api/v1/payments/" + id)).andExpect(jsonPath("$.expiredAt").doesNotExist());
 
         HORLOGE.avance(properties.delay().plusSeconds(1));
-        expiration.expirerEchus();
+        expirerTout();
 
         mvc.perform(get("/api/v1/payments/" + id))
                 .andExpect(status().isOk())
@@ -225,7 +237,7 @@ public class ExpirationTest {
     void uneValidationTardiveEstRefuseeMaisEnregistreeUneSeuleFois() {
         UUID id = transmis(MarchandsDeTest.A);
         HORLOGE.avance(properties.delay().plusSeconds(1));
-        expiration.expirerEchus();
+        expirerTout();
         double avant = compteur("nexuspay.payments.late.success", "provider", "TMONEY");
 
         for (int i = 0; i < 3; i++) { // l'opérateur relance son webhook
@@ -243,7 +255,7 @@ public class ExpirationTest {
     void unRefusTardifEstSimplementIgnore() {
         UUID id = transmis(MarchandsDeTest.A);
         HORLOGE.avance(properties.delay().plusSeconds(1));
-        expiration.expirerEchus();
+        expirerTout();
 
         webhook(id, PaymentStatus.FAILED);
 
@@ -319,7 +331,7 @@ public class ExpirationTest {
                 }
             });
             lu.await();
-            expiration.expirerEchus(); // expire pendant que la validation est en pause
+            expirerTout(); // expire pendant que la validation est en pause
             reprendre.countDown();
         }
 

@@ -197,7 +197,9 @@ Règles à respecter :
   aléatoire de 256 bits, bcrypt inutile) et `api_key_prefix` (11 caractères). Le secret de notification,
   lui, est en clair : il servira à signer.
 - **Le paiement d'un autre marchand répond 404**, identique à un paiement inexistant
-  (`PaymentService.getForMerchant`). Jamais 403 : il révélerait l'existence du paiement.
+  (`PaymentService.getForMerchant`). Jamais 403 : il révélerait l'existence du paiement. La recherche par
+  référence (`GET /payments?merchantReference=`) filtre sur le marchand **dans la requête** (index `V8`) ;
+  elle renvoie une liste, vide plutôt que 404, bornée à `PaymentService.RECHERCHE_MAX` (100).
 - **Clé absente, invalide ou compte désactivé** : même `401 UNAUTHORIZED`, format RFC 9457, sans
   `;charset` dans le `Content-Type` (identique aux autres erreurs).
 - `ApiKeyAuthenticationFilter` **n'est pas un `@Component`** : Spring Boot enregistrerait tout bean
@@ -257,6 +259,12 @@ corps `@Valid`. C'est donc `ApiExceptionHandler.invalidMethodArguments` qui prod
 (`payerPhone doit être au format +228XXXXXXXX`). Jusqu'au chantier 7, ce gestionnaire répondait
 « Paramètre invalide. » pour toute erreur de corps ; le gestionnaire de `MethodArgumentNotValidException`
 n'était jamais appelé. Un test d'erreur de validation doit vérifier `$.detail`, pas seulement le 400.
+
+**Langue des messages de validation.** Les messages par défaut de Hibernate Validator suivent la langue de
+la JVM : français sur la machine de dev, anglais sous `-Duser.language=en` (vérifié : « must not be
+blank »), donc potentiellement sur la CI ou en production. Un test qui vérifie `$.detail` doit porter sur un
+message **explicite** (`@NotBlank(message = "ne doit pas être vide")`, comme sur la recherche par référence),
+jamais sur un message par défaut.
 
 **Numéro et opérateur.** `@PhoneMatchesProvider` (contrainte de classe sur `CreatePaymentRequest`)
 refuse un numéro hors du réseau de l'opérateur. Les préfixes vivent dans l'enum `ProviderCode` (source :

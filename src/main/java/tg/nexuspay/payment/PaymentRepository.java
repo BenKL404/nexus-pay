@@ -10,6 +10,10 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     Optional<Payment> findByProviderReference(String providerReference);
 
+    /** Paiements d'un marchand portant sa référence de commande, du plus récent au plus ancien (index {@code V8}). */
+    java.util.List<Payment> findByMerchantIdAndMerchantReferenceOrderByCreatedAtDesc(
+            UUID merchantId, String merchantReference, org.springframework.data.domain.Limit limit);
+
     /** Transmis à l'opérateur (référence connue) et toujours PENDING : en attente du client. */
     @Query("""
             select count(p) from Payment p

@@ -68,7 +68,6 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 | **URL de notification fixée à la création du compte** | Pour la changer, contactez l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
 | **Pas d'annulation ni de remboursement** | Un paiement créé ne peut pas être annulé par l'API. |
 | **Pas de renouvellement de clé d'API** | Une clé ne peut pas être remplacée par l'API. En cas de perte ou de fuite, contactez l'équipe Nexus Pay, qui peut désactiver votre compte ([§ 4](#4-sauthentifier)). |
-| **Pas de recherche** | On ne peut retrouver un paiement que par l'identifiant `id` renvoyé à sa création, pas par votre référence de commande. Conservez cet `id`. |
 
 ---
 
@@ -406,6 +405,65 @@ Arrêtez d'interroger dès que le statut est `SUCCESS` ou `FAILED` : il ne chang
 }
 ```
 
+### Retrouver un paiement par votre référence de commande
+
+Si vous avez perdu l'`id` d'un paiement (par exemple parce que votre serveur s'est arrêté entre l'appel et l'enregistrement de la réponse), retrouvez-le par la `merchantReference` que vous avez envoyée à la création :
+
+```bash
+curl "http://localhost:8080/api/v1/payments?merchantReference=CMD-2077" \
+  -H "Authorization: Bearer $NEXUSPAY_API_KEY"
+```
+
+La réponse est **toujours une liste**, au même format que `GET /api/v1/payments/{id}` :
+
+```json
+[
+  {
+    "id": "c6a71d37-19e9-4ac5-8823-2390325e2791",
+    "amount": 12500,
+    "currency": "XOF",
+    "provider": "FLOOZ",
+    "merchantReference": "CMD-2077",
+    "providerReference": "FZ-c340a859-cd61-43e1-8723-fef72f67f2e3",
+    "status": "PENDING",
+    "createdAt": "2026-12-06T20:38:37.341693Z",
+    "updatedAt": "2026-12-06T20:38:37.764277Z",
+    "expiredAt": null
+  },
+  {
+    "id": "85495537-8138-44f7-879c-66b76c088e7f",
+    "amount": 12500,
+    "currency": "XOF",
+    "provider": "FLOOZ",
+    "merchantReference": "CMD-2077",
+    "providerReference": "FZ-90d243a2-a4a5-4801-8697-7b35adaca74c",
+    "status": "PENDING",
+    "createdAt": "2026-12-06T20:38:35.769808Z",
+    "updatedAt": "2026-12-06T20:38:36.698681Z",
+    "expiredAt": null
+  }
+]
+```
+
+- Plusieurs paiements peuvent partager une référence : ici, le client a relancé le paiement de la commande avec une nouvelle clé d'idempotence. Vérifiez le statut de **chacun** avant de conclure.
+- Ordre : du plus récent au plus ancien. Au plus **100** paiements.
+- Aucun paiement avec cette référence : `200` avec une liste vide `[]`, jamais `404`.
+- Seuls les paiements de **votre** compte sont renvoyés : la même référence chez un autre marchand n'apparaît pas.
+- La référence doit correspondre exactement (casse comprise) ; encodez-la dans l'URL si elle contient des espaces ou des caractères spéciaux (`curl --get --data-urlencode "merchantReference=…"`).
+
+Paramètre absent :
+
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Paramètre obligatoire manquant : merchantReference",
+  "instance": "/api/v1/payments",
+  "code": "MISSING_PARAMETER"
+}
+```
+
 ---
 
 ## 8. Recevoir les notifications
@@ -646,6 +704,7 @@ Toutes les erreurs suivent le format standard [RFC 9457](https://www.rfc-editor.
 | `VALIDATION_ERROR` | 400 | Champ absent, vide ou invalide ; numéro hors du réseau de l'opérateur ; identifiant mal formé. `detail` nomme le ou les champs en cause. | Corriger la requête. **Ne pas réessayer telle quelle.** |
 | `MALFORMED_JSON` | 400 | JSON illisible, opérateur inconnu, montant décimal ou non numérique | Corriger la requête |
 | `MISSING_HEADER` | 400 | En-tête `Idempotency-Key` absent | Ajouter l'en-tête |
+| `MISSING_PARAMETER` | 400 | Paramètre `merchantReference` absent de la recherche | Ajouter le paramètre |
 | `NOT_FOUND` | 404 | Paiement inexistant, ou d'un autre marchand | Vérifier l'identifiant et la clé d'API utilisée |
 | `CONCURRENT_REQUEST` | 409 | Une requête avec la même clé est en cours | **Réessayer avec la même clé** après une courte attente (1 s) |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Même clé, corps différent | Erreur de votre côté : une clé a été réutilisée pour un autre paiement |
@@ -662,6 +721,7 @@ Exemples de messages de validation :
 | `"amount": 5000.5` | `amount doit être un nombre entier` |
 | `"provider": "WAVE"` | `provider doit valoir TMONEY ou FLOOZ` |
 | `GET /api/v1/payments/pas-un-uuid` | `id doit être un identifiant UUID` |
+| `GET /api/v1/payments?merchantReference=` suivi de 65 caractères | `merchantReference ne doit pas dépasser 64 caractères` |
 
 ---
 
@@ -669,7 +729,7 @@ Exemples de messages de validation :
 
 **Appelez l'API depuis votre serveur, jamais depuis le navigateur ou l'application du client.** La clé d'API donne accès à tous les paiements de votre compte : elle ne doit jamais quitter votre serveur.
 
-**Enregistrez avant d'appeler.** Créez la commande chez vous avec sa clé d'idempotence, *puis* appelez l'API, *puis* enregistrez l'`id` reçu. Si votre serveur redémarre entre deux étapes, vous pourrez reprendre avec la même clé.
+**Enregistrez avant d'appeler.** Créez la commande chez vous avec sa clé d'idempotence, *puis* appelez l'API, *puis* enregistrez l'`id` reçu. Si votre serveur redémarre entre deux étapes, vous pourrez reprendre avec la même clé, ou retrouver le paiement par sa référence de commande ([§ 7](#retrouver-un-paiement-par-votre-référence-de-commande)).
 
 **Réessayez avec la même clé**, jamais avec une nouvelle, tant que vous n'avez pas obtenu de réponse claire (`201`, `200` ou une erreur `4xx` autre que `409`). Espacez les tentatives : 1 s, 2 s, 4 s, 8 s…
 

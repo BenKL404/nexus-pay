@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tg.nexuspay.audit.AuditEvent;
 import tg.nexuspay.audit.AuditEventRepository;
@@ -70,6 +71,21 @@ public class PaymentController {
                 .increment();
         paymentMetrics.cree(body.provider(), body.amount());
         return ResponseEntity.created(URI.create("/api/v1/payments/" + body.id())).body(body);
+    }
+
+    /**
+     * Recherche par référence de commande, pour retrouver un paiement dont on a perdu l'{@code id}. Toujours
+     * une liste (vide si rien ne correspond), limitée aux paiements du marchand authentifié.
+     */
+    @GetMapping
+    public List<PaymentResponse> search(
+            @AuthenticationPrincipal MerchantPrincipal marchand,
+            @RequestParam
+            @NotBlank(message = "ne doit pas être vide")
+            @Size(max = 64, message = "ne doit pas dépasser 64 caractères") String merchantReference) {
+        return paymentService.findByMerchantReference(marchand.merchantId(), merchantReference).stream()
+                .map(PaymentResponse::from)
+                .toList();
     }
 
     @GetMapping("/{id}")
