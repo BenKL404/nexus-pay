@@ -51,7 +51,8 @@ donc `target/classes` peut dater d'un build précédent. Passer par `clean` (`ma
 
 Découpage par domaine sous `src/main/java/tg/nexuspay/` : `api/` (REST + erreurs), `payment/`,
 `idempotency/`, `provider/` (adaptateurs opérateurs), `outbox/`, `webhook/`, `audit/`, `common/`,
-`merchant/` (comptes marchands), `security/` (authentification par clé d'API).
+`merchant/` (comptes marchands), `security/` (authentification par clé d'API), `notification/`
+(notifications aux marchands).
 
 Trois flux, qui se rejoignent sur l'entité `Payment` :
 
@@ -131,6 +132,31 @@ survivre à une opération annulée.
 **Mutations implicites.** Les entités chargées ou créées dans une transaction sont persistées par dirty
 checking : `attachProviderReference` et `complete` ne sont pas suivis d'un `save` explicite (y compris
 dans les `TransactionTemplate` de `OutboxDispatcher`).
+
+### Notifications aux marchands
+
+Quand un paiement devient `SUCCESS` ou `FAILED`, `NotificationService.paiementTermine` écrit une
+`MerchantNotification` (migration `V6`) **dans la même transaction** (`Propagation.MANDATORY`, comme l'audit).
+Il est appelé aux **trois** endroits où un paiement devient final : `WebhookService.handle`,
+`WebhookService.reconcilier` et l'abandon dans `OutboxDispatcher.onFailure`. Un nouveau chemin vers un statut
+final doit l'appeler aussi, juste après `PaymentMetrics.termine`. Rien n'est créé sans marchand ni URL.
+
+`NotificationDispatcher` (troisième étape de `OutboxScheduling.run`) suit **exactement** le modèle de
+`OutboxDispatcher` : réclamer / envoyer hors transaction / conclure, `UPDATE` conditionnels, bail et jeton de
+clôture, threads virtuels. Duplication assumée plutôt que généraliser l'outbox éprouvée. 8 tentatives sur
+environ 21 min, puis `FAILED` ; le statut du paiement n'est jamais touché.
+
+Contrat avec le marchand, à ne pas changer sans mettre à jour le guide : corps figé en base (mêmes octets à
+chaque tentative) ; en-têtes `X-NexusPay-Event-Id` = `Idempotency-Key` = id de la notification, identique à
+chaque tentative ; `X-NexusPay-Signature: v1=<hex HMAC-SHA256(secret, horodatage + "." + corps)>` avec
+`X-NexusPay-Timestamp` en secondes Unix ; **HTTP/1.1 imposé** (sans cela, le client Java envoie
+`Upgrade: h2c` sur `http://`, constaté en capture) ; redirections non suivies ; délai global + `cancel(true)`.
+`NotificationProperties` refuse au démarrage un `deadline` ≥ `lease` (contrôle dans le constructeur du record).
+L'URL et le secret sont relus à chaque envoi. Pas encore de commande pour changer l'URL d'un compte.
+
+Tests : [NotificationTest](src/test/java/tg/nexuspay/NotificationTest.java) (et sa variante PostgreSQL) crée un
+marchand par test, pointant vers un `FauxOperateur` **statique fermé à l'arrêt de la JVM** — pas par un
+`@AfterAll`, qui le fermait avant la sous-classe PostgreSQL.
 
 ### Authentification des marchands
 
@@ -315,8 +341,10 @@ compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox 
 fait partie du contrat : **tout changement de point d'entrée, de champ, de code d'erreur, de statut HTTP ou
 de comportement observable doit le mettre à jour dans la même pull request.** Ses exemples de réponse ont
 été produits par l'API réelle ; en ajouter un, c'est le capturer sur l'application lancée, pas l'écrire de
-mémoire. Il documente aussi honnêtement les limites actuelles (pas de notification du marchand, pas
-d'expiration des `PENDING`, pas de renouvellement de clé) : les retirer du guide quand elles sont levées.
+mémoire. Il documente aussi honnêtement les limites actuelles (pas d'expiration des `PENDING`, pas de
+renouvellement de clé, URL de notification non modifiable par commande) : les retirer du guide quand elles
+sont levées. Les récepteurs de notifications Python et Node.js du guide ont été exécutés tels quels contre
+l'application ; en cas de changement du format de signature, les ré-éprouver de la même façon.
 
 ## Parcours d'apprentissage
 

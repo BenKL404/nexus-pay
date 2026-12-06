@@ -15,11 +15,12 @@ Tous les exemples de réponse de ce document ont été produits par l'API réell
 5. [Créer un paiement](#5-créer-un-paiement)
 6. [Rejouer une requête sans risque : l'idempotence](#6-rejouer-une-requête-sans-risque--lidempotence)
 7. [Suivre un paiement](#7-suivre-un-paiement)
-8. [Consulter l'historique d'un paiement](#8-consulter-lhistorique-dun-paiement)
-9. [Erreurs](#9-erreurs)
-10. [Recommandations d'intégration](#10-recommandations-dintégration)
-11. [Liste de contrôle avant la mise en production](#11-liste-de-contrôle-avant-la-mise-en-production)
-12. [Tester en local](#12-tester-en-local)
+8. [Recevoir les notifications](#8-recevoir-les-notifications)
+9. [Consulter l'historique d'un paiement](#9-consulter-lhistorique-dun-paiement)
+10. [Erreurs](#10-erreurs)
+11. [Recommandations d'intégration](#11-recommandations-dintégration)
+12. [Liste de contrôle avant la mise en production](#12-liste-de-contrôle-avant-la-mise-en-production)
+13. [Tester en local](#13-tester-en-local)
 
 ---
 
@@ -38,14 +39,14 @@ Tous les exemples de réponse de ce document ont été produits par l'API réell
       │◀──── PENDING, providerReference renseignée                   │                     │
       │                           │                                  │◀── valide ou refuse │
       │                           │◀──────── notification ───────────│                     │
-      │ GET /payments/{id} ──────▶│                                  │                     │
-      │◀──── SUCCESS ou FAILED ───│                                  │                     │
+      │◀── notification signée ───│                                  │                     │
+      │    SUCCESS ou FAILED      │                                  │                     │
 ```
 
 1. Vous **créez** le paiement avec le montant, l'opérateur et le numéro du client.
 2. Nexus Pay transmet la demande à l'opérateur, en arrière-plan.
 3. Le client reçoit une demande de validation sur son téléphone et la valide (ou la refuse).
-4. Vous **consultez** le paiement jusqu'à ce qu'il soit `SUCCESS` ou `FAILED`.
+4. Nexus Pay vous **notifie** l'issue (`SUCCESS` ou `FAILED`) sur votre URL ([§ 8](#8-recevoir-les-notifications)). Vous pouvez aussi **consulter** le paiement à tout moment ([§ 7](#7-suivre-un-paiement)).
 
 | | |
 |---|---|
@@ -64,8 +65,8 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 
 | Limite | Conséquence pour vous |
 |---|---|
-| **Nexus Pay ne vous notifie pas** | Il n'existe pas d'appel de retour (callback) vers le marchand. Vous devez **interroger** le paiement pour connaître son issue ([§ 7](#7-suivre-un-paiement)). |
-| **Un paiement `PENDING` n'expire jamais** | Si le client ne valide pas la demande sur son téléphone, le paiement reste `PENDING` indéfiniment. C'est à vous de décider au bout de combien de temps vous cessez d'attendre ([§ 10](#10-recommandations-dintégration)). |
+| **URL de notification fixée à la création du compte** | Pour la changer, contactez l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
+| **Un paiement `PENDING` n'expire jamais** | Si le client ne valide pas la demande sur son téléphone, le paiement reste `PENDING` indéfiniment. C'est à vous de décider au bout de combien de temps vous cessez d'attendre ([§ 11](#11-recommandations-dintégration)). |
 | **Pas d'annulation ni de remboursement** | Un paiement créé ne peut pas être annulé par l'API. |
 | **Pas de renouvellement de clé d'API** | Une clé ne peut pas être remplacée par l'API. En cas de perte ou de fuite, contactez l'équipe Nexus Pay, qui peut désactiver votre compte ([§ 4](#4-sauthentifier)). |
 | **Pas de recherche** | On ne peut retrouver un paiement que par l'identifiant `id` renvoyé à sa création, pas par votre référence de commande. Conservez cet `id`. |
@@ -126,7 +127,7 @@ L'équipe Nexus Pay crée votre compte et vous transmet, par un canal sûr :
 | | |
 |---|---|
 | **Clé d'API** | `np_` suivie de 43 caractères. Elle identifie votre compte à chaque appel. |
-| **Secret de notification** | `whsec_` suivi de 43 caractères. Il servira à vérifier les notifications que Nexus Pay vous enverra (fonctionnalité à venir). Conservez-le dès maintenant. |
+| **Secret de notification** | `whsec_` suivi de 43 caractères. Il sert à vérifier que les notifications viennent bien de Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
 
 Ces deux valeurs ne vous sont communiquées **qu'une seule fois**. Nexus Pay ne conserve qu'une empreinte de votre clé, pas la clé elle-même : personne ne pourra vous la renvoyer.
 
@@ -354,7 +355,7 @@ La réponse a le même format qu'à la création. Elle évolue ainsi :
 | Refus explicite de l'opérateur (numéro inconnu…) | `FAILED` dès la première tentative, en quelques secondes |
 | Client qui ne valide jamais | **le paiement reste `PENDING`**, sans limite (voir [§ 2](#2-à-lire-avant-de-commencer--ce-que-lapi-ne-fait-pas-encore)) |
 
-Une stratégie raisonnable (à adapter à votre parcours d'achat) :
+Si vous recevez les notifications ([§ 8](#8-recevoir-les-notifications)), interroger reste utile pour afficher l'attente au client, et en secours si une notification n'arrive pas. Une stratégie raisonnable (à adapter à votre parcours d'achat) :
 
 1. Interrogez toutes les **2 secondes** pendant la première minute, en affichant au client « Validez le paiement sur votre téléphone ».
 2. Puis toutes les **10 secondes** jusqu'à **5 minutes**.
@@ -384,7 +385,176 @@ Arrêtez d'interroger dès que le statut est `SUCCESS` ou `FAILED` : il ne chang
 
 ---
 
-## 8. Consulter l'historique d'un paiement
+## 8. Recevoir les notifications
+
+Quand un paiement atteint son statut final, Nexus Pay envoie un `POST` à **l'URL de notification de votre compte**, indiquée à sa création. Si votre compte n'en a pas, aucune notification n'est envoyée : vous devez interroger le paiement ([§ 7](#7-suivre-un-paiement)).
+
+Une notification est envoyée **une fois par paiement**, quand il devient `SUCCESS` ou `FAILED`, quelle qu'en soit la cause : validation ou refus du client, refus de l'opérateur, opérateur injoignable.
+
+### Ce que vous recevez
+
+Une vraie notification, telle que reçue :
+
+```
+POST /notifications HTTP/1.1
+Host: 127.0.0.1:8092
+Content-Type: application/json
+Content-Length: 420
+User-Agent: NexusPay-Notifications/1
+X-NexusPay-Event-Id: 3cefd1b3-5c44-4067-bf13-4dbe69842706
+X-NexusPay-Event-Type: payment.succeeded
+Idempotency-Key: 3cefd1b3-5c44-4067-bf13-4dbe69842706
+X-NexusPay-Timestamp: 1796586852
+X-NexusPay-Signature: v1=df398508d531c22fc6d8bf9357793545cdc0780ace34f6cd5bce2e8351eb9a1c
+```
+
+```json
+{
+  "id": "3cefd1b3-5c44-4067-bf13-4dbe69842706",
+  "type": "payment.succeeded",
+  "createdAt": "2026-12-06T19:54:11.276308484Z",
+  "data": {
+    "id": "2652c7db-771c-40e7-8b29-bae0a69c7426",
+    "amount": 5000,
+    "currency": "XOF",
+    "provider": "TMONEY",
+    "merchantReference": "CMD-1042",
+    "providerReference": "TM-0e034205-52c3-40da-a5e2-a39b450d554e",
+    "status": "SUCCESS",
+    "createdAt": "2026-12-06T19:54:10.109062Z",
+    "updatedAt": "2026-12-06T19:54:11.269135160Z"
+  }
+}
+```
+
+Le corps est présenté indenté pour la lecture ; il arrive **sur une seule ligne, sans espaces**. Vérifiez la signature sur les octets reçus, jamais sur un JSON relu puis réécrit : le moindre espace changerait la signature.
+
+| Champ ou en-tête | Description |
+|---|---|
+| `id`, `X-NexusPay-Event-Id`, `Idempotency-Key` | Identifiant de **l'événement** (pas du paiement), identique à chaque tentative d'envoi |
+| `type`, `X-NexusPay-Event-Type` | `payment.succeeded` ou `payment.failed` |
+| `data` | Le paiement, au même format que `GET /api/v1/payments/{id}`, au moment de l'événement |
+| `X-NexusPay-Timestamp` | Date de signature, en secondes Unix |
+| `X-NexusPay-Signature` | `v1=` suivi de la signature (voir ci-dessous) |
+
+### Vérifier la signature — obligatoire
+
+N'importe qui peut envoyer une requête à votre URL. **Avant de livrer une commande, vérifiez que la notification vient bien de Nexus Pay** :
+
+1. Lisez le corps **en octets bruts**, avant tout décodage JSON : la signature porte sur ces octets exacts.
+2. Calculez `HMAC-SHA256(secret de notification, horodatage + "." + corps)` en hexadécimal, et préfixez-le de `v1=`.
+3. Comparez-le à `X-NexusPay-Signature` **en temps constant** (`hmac.compare_digest`, `crypto.timingSafeEqual`…), jamais avec `==`.
+4. Refusez une notification dont l'horodatage a plus de **5 minutes** d'écart avec votre horloge : sinon, une notification interceptée pourrait être rejouée plus tard.
+
+Si la vérification échoue, répondez `401` et ne faites rien.
+
+### Répondre
+
+- Répondez par un statut **`2xx` en moins de 10 secondes**. Traitez la commande ensuite (file de tâches), pas pendant la requête.
+- **Ignorez les doublons** : une même notification peut arriver plusieurs fois, avec le même `id`. Si vous l'avez déjà traitée, répondez quand même `2xx`.
+- Toute autre réponse, ou aucune réponse en 10 secondes, déclenche une nouvelle tentative : **8 tentatives sur environ 21 minutes** (10 s, 20 s, 40 s… entre elles). Ensuite Nexus Pay abandonne ; le paiement, lui, reste valable et consultable par `GET`.
+- Les redirections (`3xx`) ne sont pas suivies : donnez l'URL définitive. En production, utilisez une URL **`https`**.
+
+### Exemple complet : Python
+
+Sans dépendance, avec la bibliothèque standard. Ce code a été exécuté tel quel contre Nexus Pay, y compris les cas de signature falsifiée, de notification trop ancienne et de doublon.
+
+```python
+import hashlib
+import hmac
+import json
+import os
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+SECRET = os.environ["NEXUSPAY_NOTIFICATION_SECRET"].encode()
+TOLERANCE_SECONDES = 300          # refuser une notification signée il y a plus de 5 minutes
+deja_traites = set()              # en production : une table en base, pas la mémoire
+
+
+def signature_valide(horodatage: str, corps: bytes, signature: str) -> bool:
+    attendue = "v1=" + hmac.new(SECRET, horodatage.encode() + b"." + corps, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(attendue, signature)   # comparaison en temps constant
+
+
+class Notifications(BaseHTTPRequestHandler):
+    def do_POST(self):
+        corps = self.rfile.read(int(self.headers["Content-Length"]))   # octets bruts, avant tout décodage JSON
+        horodatage = self.headers.get("X-NexusPay-Timestamp", "")
+        signature = self.headers.get("X-NexusPay-Signature", "")
+
+        if (not horodatage.isdigit()
+                or abs(time.time() - int(horodatage)) > TOLERANCE_SECONDES
+                or not signature_valide(horodatage, corps, signature)):
+            self.send_response(401)
+            self.end_headers()
+            return
+
+        evenement = json.loads(corps)
+        if evenement["id"] not in deja_traites:          # doublon : déjà traité, on répond 2xx sans rien refaire
+            deja_traites.add(evenement["id"])
+            paiement = evenement["data"]
+            print(evenement["type"], paiement["id"], paiement["status"], paiement["amount"], flush=True)
+
+        self.send_response(204)
+        self.end_headers()
+
+
+HTTPServer(("127.0.0.1", 8090), Notifications).serve_forever()
+```
+
+### Exemple complet : Node.js
+
+```javascript
+const http = require("node:http");
+const crypto = require("node:crypto");
+
+const SECRET = process.env.NEXUSPAY_NOTIFICATION_SECRET;
+const TOLERANCE_SECONDES = 300;       // refuser une notification signée il y a plus de 5 minutes
+const dejaTraites = new Set();        // en production : une table en base, pas la mémoire
+
+function signatureValide(horodatage, corps, signature) {
+  const attendue = "v1=" + crypto.createHmac("sha256", SECRET)
+    .update(horodatage + ".").update(corps).digest("hex");
+  const a = Buffer.from(attendue);
+  const b = Buffer.from(signature || "");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);   // comparaison en temps constant
+}
+
+http.createServer((req, res) => {
+  const morceaux = [];
+  req.on("data", (m) => morceaux.push(m));
+  req.on("end", () => {
+    const corps = Buffer.concat(morceaux);              // octets bruts, avant tout décodage JSON
+    const horodatage = req.headers["x-nexuspay-timestamp"] || "";
+
+    if (!/^\d+$/.test(horodatage)
+        || Math.abs(Date.now() / 1000 - Number(horodatage)) > TOLERANCE_SECONDES
+        || !signatureValide(horodatage, corps, req.headers["x-nexuspay-signature"])) {
+      res.writeHead(401).end();
+      return;
+    }
+
+    const evenement = JSON.parse(corps);
+    if (!dejaTraites.has(evenement.id)) {               // doublon : déjà traité, on répond 2xx sans rien refaire
+      dejaTraites.add(evenement.id);
+      const paiement = evenement.data;
+      console.log(evenement.type, paiement.id, paiement.status, paiement.amount);
+    }
+    res.writeHead(204).end();
+  });
+}).listen(8091, "127.0.0.1");
+```
+
+Dans les deux exemples, `deja_traites` / `dejaTraites` est un ensemble en mémoire, perdu au redémarrage : en production, enregistrez les identifiants d'événements traités dans votre base de données.
+
+### Historique
+
+Une notification délivrée apparaît dans l'historique du paiement ([§ 9](#9-consulter-lhistorique-dun-paiement)) sous `MERCHANT_NOTIFIED` ; une notification abandonnée, sous `MERCHANT_NOTIFICATION_FAILED`.
+
+---
+
+## 9. Consulter l'historique d'un paiement
 
 ```
 GET /api/v1/payments/{id}/audit
@@ -419,13 +589,15 @@ Renvoie les étapes du paiement, de la plus ancienne à la plus récente. Utile 
 | `PROVIDER_INITIATION_FAILED` | Échec d'une tentative de transmission ; une nouvelle tentative suit |
 | `PAYMENT_SUCCESS` | Paiement réussi |
 | `PAYMENT_FAILED` | Paiement échoué (refus, ou opérateur injoignable après 5 tentatives) |
+| `MERCHANT_NOTIFIED` | Notification de l'issue délivrée à votre URL |
+| `MERCHANT_NOTIFICATION_FAILED` | Notification abandonnée après 8 tentatives ; le paiement reste valable |
 | `WEBHOOK_CONFLICT` | L'opérateur a envoyé une notification contradictoire, ignorée : le statut affiché reste valable |
 
 Le champ `details` est un texte destiné à un humain : son contenu peut changer. Appuyez votre code sur `action` uniquement.
 
 ---
 
-## 9. Erreurs
+## 10. Erreurs
 
 Toutes les erreurs suivent le format standard [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (`Content-Type: application/problem+json`), avec un champ `code` en plus :
 
@@ -467,13 +639,15 @@ Exemples de messages de validation :
 
 ---
 
-## 10. Recommandations d'intégration
+## 11. Recommandations d'intégration
 
 **Appelez l'API depuis votre serveur, jamais depuis le navigateur ou l'application du client.** La clé d'API donne accès à tous les paiements de votre compte : elle ne doit jamais quitter votre serveur.
 
 **Enregistrez avant d'appeler.** Créez la commande chez vous avec sa clé d'idempotence, *puis* appelez l'API, *puis* enregistrez l'`id` reçu. Si votre serveur redémarre entre deux étapes, vous pourrez reprendre avec la même clé.
 
 **Réessayez avec la même clé**, jamais avec une nouvelle, tant que vous n'avez pas obtenu de réponse claire (`201`, `200` ou une erreur `4xx` autre que `409`). Espacez les tentatives : 1 s, 2 s, 4 s, 8 s…
+
+**Ne faites confiance qu'aux notifications dont la signature est vérifiée** ([§ 8](#8-recevoir-les-notifications)). En cas de doute, confirmez par `GET /api/v1/payments/{id}`, qui fait foi.
 
 **Ne considérez une commande comme payée qu'au statut `SUCCESS`.** Ni le `201`, ni la présence d'une `providerReference` ne prouvent que le client a payé.
 
@@ -485,7 +659,7 @@ Exemples de messages de validation :
 
 ---
 
-## 11. Liste de contrôle avant la mise en production
+## 12. Liste de contrôle avant la mise en production
 
 - [ ] Chaque tentative de paiement a sa propre `Idempotency-Key`, enregistrée **avant** l'appel.
 - [ ] Les erreurs réseau, les délais dépassés, les `5xx` et les `409` sont réessayés **avec la même clé**.
@@ -496,13 +670,16 @@ Exemples de messages de validation :
 - [ ] L'`id` de chaque paiement est conservé.
 - [ ] La commande n'est livrée qu'au statut `SUCCESS`, après vérification du montant.
 - [ ] Le cas d'un paiement qui reste `PENDING` est prévu dans l'interface.
+- [ ] Les notifications sont vérifiées : signature en temps constant, horodatage de moins de 5 minutes, corps lu en octets bruts.
+- [ ] Les notifications en double (même `id`) sont ignorées, avec une réponse `2xx`.
+- [ ] L'URL de notification répond en moins de 10 secondes et en `https`.
 - [ ] L'API n'est appelée que depuis votre serveur.
 - [ ] La clé d'API est rangée dans un gestionnaire de secrets ou une variable d'environnement, absente du code source et de Git.
 - [ ] Une réponse `401` déclenche une alerte chez vous, pas une boucle de nouvelles tentatives.
 
 ---
 
-## 12. Tester en local
+## 13. Tester en local
 
 Prérequis : Docker et Java 21.
 
