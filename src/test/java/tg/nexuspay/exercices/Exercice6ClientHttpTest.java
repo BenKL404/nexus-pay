@@ -44,7 +44,7 @@ class Exercice6ClientHttpTest {
         operateur = new FauxOperateur();
         client = new HttpPaymentProvider(ProviderCode.TMONEY, operateur.url(), Duration.ofMillis(500), DELAI,
                 new ObjectMapper());
-        paiement = Payment.create(5000, ProviderCode.TMONEY, TELEPHONE, "CMD-42", HORLOGE);
+        paiement = Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), 5000, ProviderCode.TMONEY, TELEPHONE, "CMD-42", HORLOGE);
         cle = paiement.getId().toString();
     }
 

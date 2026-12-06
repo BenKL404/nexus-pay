@@ -79,6 +79,7 @@ public class Exercice4ConcurrenceTest {
         return HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/payments"))
                 .header("Content-Type", "application/json")
                 .header("Idempotency-Key", cle)
+                .header("Authorization", tg.nexuspay.MarchandsDeTest.bearer(tg.nexuspay.MarchandsDeTest.CLE_A))
                 .POST(HttpRequest.BodyPublishers.ofString(corps))
                 .build();
     }

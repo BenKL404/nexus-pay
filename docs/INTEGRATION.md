@@ -11,14 +11,15 @@ Tous les exemples de réponse de ce document ont été produits par l'API réell
 1. [En bref](#1-en-bref)
 2. [À lire avant de commencer : ce que l'API ne fait pas encore](#2-à-lire-avant-de-commencer--ce-que-lapi-ne-fait-pas-encore)
 3. [Notions](#3-notions)
-4. [Créer un paiement](#4-créer-un-paiement)
-5. [Rejouer une requête sans risque : l'idempotence](#5-rejouer-une-requête-sans-risque--lidempotence)
-6. [Suivre un paiement](#6-suivre-un-paiement)
-7. [Consulter l'historique d'un paiement](#7-consulter-lhistorique-dun-paiement)
-8. [Erreurs](#8-erreurs)
-9. [Recommandations d'intégration](#9-recommandations-dintégration)
-10. [Liste de contrôle avant la mise en production](#10-liste-de-contrôle-avant-la-mise-en-production)
-11. [Tester en local](#11-tester-en-local)
+4. [S'authentifier](#4-sauthentifier)
+5. [Créer un paiement](#5-créer-un-paiement)
+6. [Rejouer une requête sans risque : l'idempotence](#6-rejouer-une-requête-sans-risque--lidempotence)
+7. [Suivre un paiement](#7-suivre-un-paiement)
+8. [Consulter l'historique d'un paiement](#8-consulter-lhistorique-dun-paiement)
+9. [Erreurs](#9-erreurs)
+10. [Recommandations d'intégration](#10-recommandations-dintégration)
+11. [Liste de contrôle avant la mise en production](#11-liste-de-contrôle-avant-la-mise-en-production)
+12. [Tester en local](#12-tester-en-local)
 
 ---
 
@@ -50,6 +51,7 @@ Tous les exemples de réponse de ce document ont été produits par l'API réell
 |---|---|
 | URL de base (environnement local) | `http://localhost:8080` |
 | URL de base (production) | pas encore définie |
+| Authentification | clé d'API, en-tête `Authorization: Bearer …` ([§ 4](#4-sauthentifier)) |
 | Format | JSON, encodage UTF-8 |
 | Devise | franc CFA (`XOF`) uniquement |
 | Opérateurs | T-Money (`TMONEY`), Flooz (`FLOOZ`) |
@@ -62,10 +64,10 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 
 | Limite | Conséquence pour vous |
 |---|---|
-| **Pas d'authentification des marchands** | Aucune clé d'API n'est demandée : n'importe quel appelant peut créer ou lire des paiements. N'exposez pas l'URL de l'API publiquement tant que l'authentification n'existe pas, et appelez-la uniquement depuis votre serveur. |
-| **Nexus Pay ne vous notifie pas** | Il n'existe pas d'appel de retour (callback) vers le marchand. Vous devez **interroger** le paiement pour connaître son issue ([§ 6](#6-suivre-un-paiement)). |
-| **Un paiement `PENDING` n'expire jamais** | Si le client ne valide pas la demande sur son téléphone, le paiement reste `PENDING` indéfiniment. C'est à vous de décider au bout de combien de temps vous cessez d'attendre ([§ 9](#9-recommandations-dintégration)). |
+| **Nexus Pay ne vous notifie pas** | Il n'existe pas d'appel de retour (callback) vers le marchand. Vous devez **interroger** le paiement pour connaître son issue ([§ 7](#7-suivre-un-paiement)). |
+| **Un paiement `PENDING` n'expire jamais** | Si le client ne valide pas la demande sur son téléphone, le paiement reste `PENDING` indéfiniment. C'est à vous de décider au bout de combien de temps vous cessez d'attendre ([§ 10](#10-recommandations-dintégration)). |
 | **Pas d'annulation ni de remboursement** | Un paiement créé ne peut pas être annulé par l'API. |
+| **Pas de renouvellement de clé d'API** | Une clé ne peut pas être remplacée par l'API. En cas de perte ou de fuite, contactez l'équipe Nexus Pay, qui peut désactiver votre compte ([§ 4](#4-sauthentifier)). |
 | **Pas de recherche** | On ne peut retrouver un paiement que par l'identifiant `id` renvoyé à sa création, pas par votre référence de commande. Conservez cet `id`. |
 
 ---
@@ -109,7 +111,67 @@ La précision des fractions de seconde varie d'une réponse à l'autre (9 chiffr
 
 ---
 
-## 4. Créer un paiement
+## 4. S'authentifier
+
+Chaque appel à `/api/v1/payments` doit porter la **clé d'API** de votre compte, dans l'en-tête `Authorization` :
+
+```
+Authorization: Bearer np_…
+```
+
+### Obtenir une clé
+
+L'équipe Nexus Pay crée votre compte et vous transmet, par un canal sûr :
+
+| | |
+|---|---|
+| **Clé d'API** | `np_` suivie de 43 caractères. Elle identifie votre compte à chaque appel. |
+| **Secret de notification** | `whsec_` suivi de 43 caractères. Il servira à vérifier les notifications que Nexus Pay vous enverra (fonctionnalité à venir). Conservez-le dès maintenant. |
+
+Ces deux valeurs ne vous sont communiquées **qu'une seule fois**. Nexus Pay ne conserve qu'une empreinte de votre clé, pas la clé elle-même : personne ne pourra vous la renvoyer.
+
+### Protéger la clé
+
+- **Utilisez-la uniquement depuis votre serveur.** Placée dans une page web ou une application mobile, n'importe qui pourrait l'extraire.
+- **Rangez-la dans un gestionnaire de secrets ou une variable d'environnement**, jamais dans le code source ni dans un dépôt Git.
+- **En cas de fuite, prévenez immédiatement l'équipe Nexus Pay** : la clé donne accès à tous les paiements de votre compte. Il n'existe pas encore de renouvellement de clé ; l'équipe peut désactiver le compte.
+
+### Exemple
+
+```bash
+curl http://localhost:8080/api/v1/payments/08948bc7-335e-42e0-b0c1-b4de2e5174a1 \
+  -H "Authorization: Bearer $NEXUSPAY_API_KEY"
+```
+
+### Clé absente ou invalide : `401`
+
+```
+HTTP/1.1 401
+WWW-Authenticate: Bearer
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unauthorized",
+  "status": 401,
+  "detail": "Clé d'API absente ou invalide. En-tête attendu : Authorization: Bearer <clé>.",
+  "instance": "/api/v1/payments",
+  "code": "UNAUTHORIZED"
+}
+```
+
+La réponse est la même que la clé soit absente, mal écrite, inconnue ou celle d'un compte désactivé : volontairement, elle ne dit pas laquelle.
+
+### Ce que voit votre compte
+
+- **Uniquement vos paiements.** Le paiement d'un autre marchand répond `404`, exactement comme un paiement inexistant.
+- **Vos clés d'idempotence sont propres à votre compte.** Un autre marchand peut utiliser la même valeur (`cmd-1`…) sans aucun effet sur vos paiements.
+
+---
+
+## 5. Créer un paiement
 
 ```
 POST /api/v1/payments
@@ -119,8 +181,9 @@ POST /api/v1/payments
 
 | En-tête | Obligatoire | Description |
 |---|---|---|
+| `Authorization` | **oui** | `Bearer` suivi de votre clé d'API ([§ 4](#4-sauthentifier)) |
 | `Content-Type` | oui | `application/json` |
-| `Idempotency-Key` | **oui** | Identifiant unique de **votre tentative de paiement**, 100 caractères au plus. Voir [§ 5](#5-rejouer-une-requête-sans-risque--lidempotence). |
+| `Idempotency-Key` | **oui** | Identifiant unique de **votre tentative de paiement**, 100 caractères au plus. Voir [§ 6](#6-rejouer-une-requête-sans-risque--lidempotence). |
 
 ### Corps
 
@@ -135,6 +198,7 @@ POST /api/v1/payments
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/payments \
+  -H "Authorization: Bearer $NEXUSPAY_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: cmd-1042-essai-1" \
   -d '{"amount": 5000, "provider": "TMONEY", "payerPhone": "+22890123456", "merchantReference": "CMD-1042"}'
@@ -176,7 +240,7 @@ Un `201` signifie que le paiement est **enregistré**, pas qu'il est réussi : l
 
 ---
 
-## 5. Rejouer une requête sans risque : l'idempotence
+## 6. Rejouer une requête sans risque : l'idempotence
 
 Un réseau peut couper au mauvais moment : votre requête est arrivée, le paiement a été créé, mais la réponse s'est perdue. Si vous réessayez avec une **nouvelle** requête, vous risquez de créer un second paiement et de débiter le client deux fois.
 
@@ -238,10 +302,11 @@ Dix requêtes identiques envoyées au même instant : une réponse `201`, neuf r
 - **Ne générez une nouvelle clé que pour un nouveau paiement**, par exemple quand le client relance un paiement après un échec (`FAILED`).
 - Deux requêtes sont « identiques » si `amount`, `provider`, `payerPhone` et `merchantReference` le sont. Changer l'un d'eux avec la même clé donne un `422`.
 - Les clés n'expirent pas : une clé utilisée renverra toujours le même paiement.
+- Les clés sont **propres à votre compte** : un autre marchand qui utilise la même valeur n'interfère pas avec vous.
 
 ---
 
-## 6. Suivre un paiement
+## 7. Suivre un paiement
 
 ```
 GET /api/v1/payments/{id}
@@ -302,7 +367,8 @@ Arrêtez d'interroger dès que le statut est `SUCCESS` ou `FAILED` : il ne chang
 | Statut HTTP | Cas |
 |---|---|
 | `200` | Paiement trouvé |
-| `404`, code `NOT_FOUND` | Aucun paiement avec cet identifiant |
+| `404`, code `NOT_FOUND` | Aucun paiement avec cet identifiant **pour votre compte** (inexistant, ou appartenant à un autre marchand) |
+| `401`, code `UNAUTHORIZED` | Clé d'API absente ou invalide |
 | `400`, code `VALIDATION_ERROR` | L'identifiant n'est pas un UUID |
 
 ```json
@@ -318,7 +384,7 @@ Arrêtez d'interroger dès que le statut est `SUCCESS` ou `FAILED` : il ne chang
 
 ---
 
-## 7. Consulter l'historique d'un paiement
+## 8. Consulter l'historique d'un paiement
 
 ```
 GET /api/v1/payments/{id}/audit
@@ -359,7 +425,7 @@ Le champ `details` est un texte destiné à un humain : son contenu peut changer
 
 ---
 
-## 8. Erreurs
+## 9. Erreurs
 
 Toutes les erreurs suivent le format standard [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (`Content-Type: application/problem+json`), avec un champ `code` en plus :
 
@@ -378,10 +444,11 @@ Toutes les erreurs suivent le format standard [RFC 9457](https://www.rfc-editor.
 
 | `code` | HTTP | Cause | Que faire |
 |---|---|---|---|
+| `UNAUTHORIZED` | 401 | Clé d'API absente, invalide, ou compte désactivé | Vérifier l'en-tête `Authorization` ; si la clé est correcte, contacter l'équipe Nexus Pay. **Ne pas réessayer en boucle.** |
 | `VALIDATION_ERROR` | 400 | Champ absent, vide ou invalide ; numéro hors du réseau de l'opérateur ; identifiant mal formé. `detail` nomme le ou les champs en cause. | Corriger la requête. **Ne pas réessayer telle quelle.** |
 | `MALFORMED_JSON` | 400 | JSON illisible, opérateur inconnu, montant décimal ou non numérique | Corriger la requête |
 | `MISSING_HEADER` | 400 | En-tête `Idempotency-Key` absent | Ajouter l'en-tête |
-| `NOT_FOUND` | 404 | Paiement inexistant | Vérifier l'identifiant |
+| `NOT_FOUND` | 404 | Paiement inexistant, ou d'un autre marchand | Vérifier l'identifiant et la clé d'API utilisée |
 | `CONCURRENT_REQUEST` | 409 | Une requête avec la même clé est en cours | **Réessayer avec la même clé** après une courte attente (1 s) |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Même clé, corps différent | Erreur de votre côté : une clé a été réutilisée pour un autre paiement |
 | `PROVIDER_UNAVAILABLE` | 422 | Opérateur non configuré sur ce serveur | Contacter l'équipe Nexus Pay |
@@ -400,9 +467,9 @@ Exemples de messages de validation :
 
 ---
 
-## 9. Recommandations d'intégration
+## 10. Recommandations d'intégration
 
-**Appelez l'API depuis votre serveur, jamais depuis le navigateur ou l'application du client.** Tant que l'authentification n'existe pas, toute personne qui connaît l'URL peut lire et créer des paiements.
+**Appelez l'API depuis votre serveur, jamais depuis le navigateur ou l'application du client.** La clé d'API donne accès à tous les paiements de votre compte : elle ne doit jamais quitter votre serveur.
 
 **Enregistrez avant d'appeler.** Créez la commande chez vous avec sa clé d'idempotence, *puis* appelez l'API, *puis* enregistrez l'`id` reçu. Si votre serveur redémarre entre deux étapes, vous pourrez reprendre avec la même clé.
 
@@ -418,7 +485,7 @@ Exemples de messages de validation :
 
 ---
 
-## 10. Liste de contrôle avant la mise en production
+## 11. Liste de contrôle avant la mise en production
 
 - [ ] Chaque tentative de paiement a sa propre `Idempotency-Key`, enregistrée **avant** l'appel.
 - [ ] Les erreurs réseau, les délais dépassés, les `5xx` et les `409` sont réessayés **avec la même clé**.
@@ -430,10 +497,12 @@ Exemples de messages de validation :
 - [ ] La commande n'est livrée qu'au statut `SUCCESS`, après vérification du montant.
 - [ ] Le cas d'un paiement qui reste `PENDING` est prévu dans l'interface.
 - [ ] L'API n'est appelée que depuis votre serveur.
+- [ ] La clé d'API est rangée dans un gestionnaire de secrets ou une variable d'environnement, absente du code source et de Git.
+- [ ] Une réponse `401` déclenche une alerte chez vous, pas une boucle de nouvelles tentatives.
 
 ---
 
-## 11. Tester en local
+## 12. Tester en local
 
 Prérequis : Docker et Java 21.
 
@@ -442,7 +511,28 @@ docker compose up -d postgres     # base de données
 ./mvnw spring-boot:run            # API sur http://localhost:8080
 ```
 
-Si le port 5432 est déjà pris sur votre machine : `NEXUSPAY_DB_PORT=5434 docker compose up -d postgres`, puis `DB_URL=jdbc:postgresql://localhost:5434/nexuspay ./mvnw spring-boot:run`.
+Si le port 5432 est déjà pris sur votre machine : `NEXUSPAY_DB_PORT=5436 docker compose up -d postgres` (ou un autre port libre), puis `DB_URL=jdbc:postgresql://localhost:5436/nexuspay ./mvnw spring-boot:run`.
+
+Créez ensuite un compte de test, qui vous donne une clé d'API :
+
+```bash
+./mvnw -q package -DskipTests
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique de test"
+```
+
+```
+Marchand créé : Ma boutique de test
+  identifiant           : e6b5e107-…
+  clé d'API             : np_…
+  secret de notification: whsec_…
+  URL de notification   : (aucune)
+```
+
+La commande s'arrête d'elle-même, sans démarrer de serveur. Ajoutez la même variable `DB_URL` si vous avez changé de port. Puis :
+
+```bash
+export NEXUSPAY_API_KEY="np_…"     # la clé affichée
+```
 
 En local, les opérateurs sont **simulés** : la demande est « transmise » immédiatement, mais aucun client ne la validera, et le paiement reste `PENDING`. Pour simuler la validation du client, envoyez la notification que l'opérateur enverrait, signée avec le secret de développement :
 

@@ -94,6 +94,7 @@ class Exercice7PrefixesTest {
     /** Par l'API : le marchand reçoit un 400 lisible, au format des autres erreurs de validation. */
     @org.springframework.boot.test.context.SpringBootTest
     @org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+    @org.springframework.context.annotation.Import(tg.nexuspay.AuthentificationDeTest.class)
     @org.junit.jupiter.api.Nested
     class ParLApi {
 

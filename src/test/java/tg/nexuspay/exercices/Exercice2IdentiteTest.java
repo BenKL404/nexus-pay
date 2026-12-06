@@ -45,7 +45,7 @@ class Exercice2IdentiteTest {
     private static final Clock HORLOGE = Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), java.time.ZoneOffset.UTC);
 
     private static Payment unPaiement(String reference) {
-        return Payment.create(5000, ProviderCode.TMONEY, "+22890123456", reference, HORLOGE);
+        return Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), 5000, ProviderCode.TMONEY, "+22890123456", reference, HORLOGE);
     }
 
     /**
@@ -150,8 +150,8 @@ class Exercice2IdentiteTest {
     @Test
     void deuxEnregistrementsDeLaMemeCleSontEgaux() {
         UUID paiement = UUID.randomUUID();
-        IdempotencyRecord a = new IdempotencyRecord("cle-1", "hash", paiement, HORLOGE);
-        IdempotencyRecord b = new IdempotencyRecord("cle-1", "hash", paiement, HORLOGE);
+        IdempotencyRecord a = new IdempotencyRecord(tg.nexuspay.MarchandsDeTest.A, "cle-1", "hash", paiement, HORLOGE);
+        IdempotencyRecord b = new IdempotencyRecord(tg.nexuspay.MarchandsDeTest.A, "cle-1", "hash", paiement, HORLOGE);
 
         assertThat(a).isEqualTo(b);
         assertThat(a.hashCode()).isEqualTo(b.hashCode());
@@ -161,7 +161,7 @@ class Exercice2IdentiteTest {
     void deuxClesDifferentesNeSontPasEgales() {
         UUID paiement = UUID.randomUUID();
 
-        assertThat(new IdempotencyRecord("cle-1", "hash", paiement, HORLOGE))
-                .isNotEqualTo(new IdempotencyRecord("cle-2", "hash", paiement, HORLOGE));
+        assertThat(new IdempotencyRecord(tg.nexuspay.MarchandsDeTest.A, "cle-1", "hash", paiement, HORLOGE))
+                .isNotEqualTo(new IdempotencyRecord(tg.nexuspay.MarchandsDeTest.A, "cle-2", "hash", paiement, HORLOGE));
     }
 }

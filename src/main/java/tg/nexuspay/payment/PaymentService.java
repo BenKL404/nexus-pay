@@ -56,10 +56,11 @@ public class PaymentService {
      * Le paiement renvoyé n'a donc pas encore de {@code providerReference}.
      */
     @Transactional
-    public CreateResult create(String idempotencyKey, CreatePaymentRequest request) {
+    public CreateResult create(UUID merchantId, String idempotencyKey, CreatePaymentRequest request) {
         String requestHash = Hashing.sha256Hex(request.fingerprint());
 
-        Optional<IdempotencyRecord> existing = idempotencyRecords.findById(idempotencyKey);
+        Optional<IdempotencyRecord> existing =
+                idempotencyRecords.findById(new IdempotencyRecord.Cle(merchantId, idempotencyKey));
         if (existing.isPresent()) {
             IdempotencyRecord record = existing.get();
             if (!record.getRequestHash().equals(requestHash)) {
@@ -72,22 +73,34 @@ public class PaymentService {
         // inutile d'attendre cinq tentatives d'outbox pour découvrir une erreur de configuration.
         providers.get(request.provider());
 
-        Payment payment = Payment.create(request.amount(), request.provider(),
+        Payment payment = Payment.create(merchantId, request.amount(), request.provider(),
                 request.payerPhone(), request.merchantReference(), clock);
         payments.save(payment);
         idempotencyRecords.saveAndFlush(
-                new IdempotencyRecord(idempotencyKey, requestHash, payment.getId(), clock));
+                new IdempotencyRecord(merchantId, idempotencyKey, requestHash, payment.getId(), clock));
 
         outbox.save(OutboxTask.forPayment(payment.getId(), clock));
 
         audit.record("PAYMENT_CREATED", payment.getId(),
-                "provider=" + payment.getProvider() + " amount=" + payment.getAmount() + " " + payment.getCurrency());
+                "merchant=" + merchantId + " provider=" + payment.getProvider()
+                        + " amount=" + payment.getAmount() + " " + payment.getCurrency());
         return new CreateResult(payment, false);
     }
 
     @Transactional(readOnly = true)
     public Payment get(UUID id) {
         return payments.findById(id)
+                .orElseThrow(() -> new NotFoundException("Paiement introuvable : " + id));
+    }
+
+    /**
+     * Paiement d'un marchand donné. Le paiement d'un <em>autre</em> marchand répond exactement comme un
+     * paiement inexistant (404, même message) : un 403 révélerait qu'il existe.
+     */
+    @Transactional(readOnly = true)
+    public Payment getForMerchant(UUID merchantId, UUID id) {
+        return payments.findById(id)
+                .filter(p -> merchantId.equals(p.getMerchantId()))
                 .orElseThrow(() -> new NotFoundException("Paiement introuvable : " + id));
     }
 }

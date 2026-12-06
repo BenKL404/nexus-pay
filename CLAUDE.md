@@ -15,8 +15,9 @@ codes d'erreur) restent en anglais. Garder cette convention.
 
 ```bash
 docker compose up -d                        # PostgreSQL + Prometheus (:9090) + Grafana (:3000), sur 127.0.0.1
-NEXUSPAY_DB_PORT=5434 docker compose up -d  # si 5432 est pris (c'est le cas sur cette machine, par un autre projet)
-DB_URL=jdbc:postgresql://localhost:5434/nexuspay ./mvnw spring-boot:run   # API :8080, supervision :8081
+NEXUSPAY_DB_PORT=5436 docker compose up -d  # si 5432 est pris : sur cette machine, 5432 à 5434 et 5440 le sont par d'autres projets
+DB_URL=jdbc:postgresql://localhost:5436/nexuspay ./mvnw spring-boot:run   # API :8080, supervision :8081
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Nom"      # crée un compte, affiche sa clé
 ./mvnw verify                               # compilation + tous les tests (~30 s, dont PostgreSQL via Docker)
 ./mvnw test -Dtest=PaymentApiTest           # une classe de test
 ./mvnw test -Dtest='PaymentApiTest#webhookRejoueEstIgnoreEtWebhookContradictoireRefuse'   # un seul test
@@ -49,7 +50,8 @@ donc `target/classes` peut dater d'un build précédent. Passer par `clean` (`ma
 ## Architecture
 
 Découpage par domaine sous `src/main/java/tg/nexuspay/` : `api/` (REST + erreurs), `payment/`,
-`idempotency/`, `provider/` (adaptateurs opérateurs), `outbox/`, `webhook/`, `audit/`, `common/`.
+`idempotency/`, `provider/` (adaptateurs opérateurs), `outbox/`, `webhook/`, `audit/`, `common/`,
+`merchant/` (comptes marchands), `security/` (authentification par clé d'API).
 
 Trois flux, qui se rejoignent sur l'entité `Payment` :
 
@@ -69,7 +71,8 @@ Trois flux, qui se rejoignent sur l'entité `Payment` :
 ### Invariants à ne pas casser
 
 **Idempotence.** Le mécanisme repose sur trois pièces qui doivent rester cohérentes :
-`IdempotencyRecord` implémente `Persistable<String>` avec un flag `@Transient isNew` pour que Spring Data
+`IdempotencyRecord` implémente `Persistable<IdempotencyRecord.Cle>` (clé composée **marchand + clé**,
+migration `V5`) avec un flag `@Transient isNew` pour que Spring Data
 fasse toujours un `INSERT` (et non un `merge`) ; `PaymentService.create` utilise `saveAndFlush` pour
 provoquer la violation de clé primaire immédiatement ; `ApiExceptionHandler` traduit la
 `DataIntegrityViolationException` qui en résulte en `409 CONCURRENT_REQUEST`.
@@ -128,6 +131,42 @@ survivre à une opération annulée.
 **Mutations implicites.** Les entités chargées ou créées dans une transaction sont persistées par dirty
 checking : `attachProviderReference` et `complete` ne sont pas suivis d'un `save` explicite (y compris
 dans les `TransactionTemplate` de `OutboxDispatcher`).
+
+### Authentification des marchands
+
+`/api/v1/payments/**` exige `Authorization: Bearer np_…`. `ApiKeyAuthenticationFilter` hache la clé
+(SHA-256) et cherche un marchand **actif** de même empreinte ; le contrôleur reçoit le marchand par
+`@AuthenticationPrincipal MerchantPrincipal`. `/api/v1/webhooks/**` reste ouvert : les opérateurs
+s'authentifient par signature HMAC, pas par clé. Tout le reste (supervision sur 8081, `/error`) est ouvert
+par une seconde chaîne de filtres.
+
+Règles à respecter :
+
+- **Jamais la clé en clair en base** : seulement `api_key_hash` (SHA-256 ; suffisant pour une clé
+  aléatoire de 256 bits, bcrypt inutile) et `api_key_prefix` (11 caractères). Le secret de notification,
+  lui, est en clair : il servira à signer.
+- **Le paiement d'un autre marchand répond 404**, identique à un paiement inexistant
+  (`PaymentService.getForMerchant`). Jamais 403 : il révélerait l'existence du paiement.
+- **Clé absente, invalide ou compte désactivé** : même `401 UNAUTHORIZED`, format RFC 9457, sans
+  `;charset` dans le `Content-Type` (identique aux autres erreurs).
+- `ApiKeyAuthenticationFilter` **n'est pas un `@Component`** : Spring Boot enregistrerait tout bean
+  `Filter` comme filtre de servlet global, et il s'exécuterait deux fois.
+- `UserDetailsServiceAutoConfiguration` est exclue dans `NexusPayApplication` : sinon Spring Security crée
+  un utilisateur et écrit son mot de passe dans les journaux.
+- Les paiements créés **avant** les comptes (`merchant_id` NULL) ne sont visibles par personne via l'API.
+
+**Création d'un compte** : `java -jar …jar --creer-marchand="Nom" [--url-notification=https://…]`.
+`NexusPayApplication.main` détecte l'option, démarre **sans serveur web ni tâche de fond**, et
+`MerchantAdminCommand` affiche la clé et le secret sur la sortie standard (jamais dans les journaux), une
+seule fois. Pas encore de commande pour désactiver un compte ou renouveler une clé : `UPDATE merchants
+SET active = false`.
+
+**Tests** : les marchands de test A, B et C (désactivé) sont créés par la migration **de test**
+`src/test/resources/db/migration/V5_1__marchands_de_test.sql` (absente du jar) ; leurs clés sont dans
+`MarchandsDeTest`. Une classe MockMvc qui doit être authentifiée importe **explicitement**
+`@Import(AuthentificationDeTest.class)`, qui ajoute la clé de A à toutes ses requêtes ; un en-tête
+`Authorization` explicite la remplace. `AuthentificationTest` n'importe rien, pour tester les refus. Les
+appels directs à `PaymentService.create` prennent `MarchandsDeTest.A`.
 
 ### Erreurs HTTP
 
@@ -276,8 +315,8 @@ compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox 
 fait partie du contrat : **tout changement de point d'entrée, de champ, de code d'erreur, de statut HTTP ou
 de comportement observable doit le mettre à jour dans la même pull request.** Ses exemples de réponse ont
 été produits par l'API réelle ; en ajouter un, c'est le capturer sur l'application lancée, pas l'écrire de
-mémoire. Il documente aussi honnêtement les limites actuelles (pas d'authentification, pas de notification
-du marchand, pas d'expiration des `PENDING`) : les retirer du guide quand elles sont levées.
+mémoire. Il documente aussi honnêtement les limites actuelles (pas de notification du marchand, pas
+d'expiration des `PENDING`, pas de renouvellement de clé) : les retirer du guide quand elles sont levées.
 
 ## Parcours d'apprentissage
 

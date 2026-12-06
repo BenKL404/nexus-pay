@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <em>déjà distribuée</em> voie le temps avancer :
  * <pre>
  *   TestClock horloge = TestClock.at(Instant.parse("2026-12-01T10:00:00Z"));
- *   Payment p = Payment.create(5000, TMONEY, "+22890123456", "CMD-1", horloge);
+ *   Payment p = Payment.create(marchand, 5000, TMONEY, "+22890123456", "CMD-1", horloge);
  *   horloge.avance(Duration.ofMinutes(5));   // p voit les 5 minutes
  * </pre>
  * <p>

@@ -9,6 +9,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,6 +21,7 @@ import tg.nexuspay.audit.AuditEvent;
 import tg.nexuspay.audit.AuditEventRepository;
 import tg.nexuspay.payment.PaymentMetrics;
 import tg.nexuspay.payment.PaymentService;
+import tg.nexuspay.security.MerchantPrincipal;
 
 @RestController
 @RequestMapping("/api/v1/payments")
@@ -46,9 +48,10 @@ public class PaymentController {
      */
     @PostMapping
     public ResponseEntity<PaymentResponse> create(
+            @AuthenticationPrincipal MerchantPrincipal marchand,
             @RequestHeader(IDEMPOTENCY_KEY) @NotBlank @Size(max = 100) String idempotencyKey,
             @Valid @RequestBody CreatePaymentRequest request) {
-        PaymentService.CreateResult result = paymentService.create(idempotencyKey, request);
+        PaymentService.CreateResult result = paymentService.create(marchand.merchantId(), idempotencyKey, request);
         PaymentResponse body = PaymentResponse.from(result.payment());
         if (result.replayed()) {
             return ResponseEntity.ok().header(REPLAYED_HEADER, "true").body(body);
@@ -70,13 +73,13 @@ public class PaymentController {
     }
 
     @GetMapping("/{id}")
-    public PaymentResponse get(@PathVariable UUID id) {
-        return PaymentResponse.from(paymentService.get(id));
+    public PaymentResponse get(@AuthenticationPrincipal MerchantPrincipal marchand, @PathVariable UUID id) {
+        return PaymentResponse.from(paymentService.getForMerchant(marchand.merchantId(), id));
     }
 
     @GetMapping("/{id}/audit")
-    public List<AuditEntry> audit(@PathVariable UUID id) {
-        paymentService.get(id); // 404 si le paiement n'existe pas
+    public List<AuditEntry> audit(@AuthenticationPrincipal MerchantPrincipal marchand, @PathVariable UUID id) {
+        paymentService.getForMerchant(marchand.merchantId(), id); // 404 si inexistant ou d'un autre marchand
         return auditEvents.findByPaymentIdOrderByIdAsc(id).stream().map(AuditEntry::from).toList();
     }
 
