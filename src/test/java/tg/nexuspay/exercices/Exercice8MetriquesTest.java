@@ -51,6 +51,7 @@ import tg.nexuspay.outbox.OutboxDispatcher.Outcome;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
+@org.springframework.context.annotation.Import(tg.nexuspay.AuthentificationDeTest.class)
 @AutoConfigureObservability
 class Exercice8MetriquesTest {
 

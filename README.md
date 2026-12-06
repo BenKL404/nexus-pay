@@ -14,6 +14,7 @@ Le projet met l'accent sur ce qu'on attend d'un système de paiement en banque :
 
 | Garantie | Comment |
 |---|---|
+| Accès cloisonné | Chaque marchand s'authentifie par une clé d'API (seule son empreinte SHA-256 est stockée) et ne voit que ses propres paiements ; ceux des autres répondent 404. |
 | Pas de double débit | En-tête `Idempotency-Key` obligatoire. La même requête rejouée renvoie le même paiement ; la même clé avec un autre contenu est refusée (422). Deux requêtes simultanées : la clé primaire en base fait échouer la seconde (409). |
 | Notifications authentiques | Les webhooks des opérateurs sont signés en HMAC-SHA256 sur le corps brut, comparés en temps constant. Signature invalide : 401. |
 | Statuts cohérents | `PENDING → SUCCESS / FAILED`, et un statut final ne change plus. Un webhook rejoué est ignoré ; un webhook contradictoire est refusé (409). |
@@ -35,7 +36,14 @@ docker compose up -d          # PostgreSQL, Prometheus (localhost:9090), Grafana
 ./mvnw verify                 # tests : H2 en mémoire, plus PostgreSQL 16 via Docker (ignorés sans Docker)
 ```
 
-Si le port 5432 est déjà pris : `NEXUSPAY_DB_PORT=5434 docker compose up -d`, puis lancer l'application avec `DB_URL=jdbc:postgresql://localhost:5434/nexuspay`.
+Si le port 5432 est déjà pris : `NEXUSPAY_DB_PORT=5436 docker compose up -d` (ou un autre port libre), puis lancer l'application avec `DB_URL=jdbc:postgresql://localhost:5436/nexuspay`.
+
+Créer un compte marchand (affiche sa clé d'API, une seule fois) :
+
+```bash
+./mvnw -q package -DskipTests
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique" [--url-notification=https://…]
+```
 
 Le tableau de bord **Nexus Pay** est provisionné dans Grafana : paiements par minute, résultats de l'outbox, latence et taux d'échec des opérateurs, arriéré, webhooks en attente.
 
@@ -47,6 +55,7 @@ Le tableau de bord **Nexus Pay** est provisionné dans Grafana : paiements par m
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/payments \
+  -H "Authorization: Bearer $NEXUSPAY_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: 6f1c2a9e-cmd-1042" \
   -d '{"amount": 5000, "provider": "TMONEY", "payerPhone": "+22890123456", "merchantReference": "CMD-1042"}'
@@ -61,7 +70,7 @@ L'opérateur est contacté **après** la réponse, en arrière-plan : `providerR
 ### Consulter un paiement et son audit
 
 ```
-GET /api/v1/payments/{id}
+GET /api/v1/payments/{id}           (avec l'en-tête Authorization)
 GET /api/v1/payments/{id}/audit
 ```
 
@@ -93,7 +102,8 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 ## Feuille de route
 
 - [x] Paiement idempotent, webhooks signés, audit, tests
-- [ ] Authentification des marchands (clé API + Spring Security)
+- [x] Authentification des marchands (clé API + Spring Security)
+- [ ] Notifications au marchand (appel signé vers son URL, via l'outbox)
 - [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
 - [ ] Expiration des paiements restés `PENDING`
 - [ ] Rapprochement quotidien avec les relevés des opérateurs

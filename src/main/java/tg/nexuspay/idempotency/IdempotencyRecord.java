@@ -1,12 +1,14 @@
 package tg.nexuspay.idempotency;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
 import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
+import java.io.Serializable;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
@@ -20,11 +22,23 @@ import org.springframework.data.domain.Persistable;
  */
 @Entity
 @Table(name = "idempotency_records")
-public class IdempotencyRecord implements Persistable<String> {
+public class IdempotencyRecord implements Persistable<IdempotencyRecord.Cle> {
 
-    @Id
-    @Column(name = "idempotency_key", length = 100)
-    private String key;
+    /**
+     * Clé composée : une clé d'idempotence n'est unique que <em>pour un marchand</em>. Deux marchands qui
+     * utilisent tous deux « cmd-1 » ne doivent pas se voir renvoyer le paiement l'un de l'autre.
+     * <p>
+     * Un {@code record} comme identifiant : immuable, et {@code equals}/{@code hashCode} sur ses deux
+     * composantes sont fournis par Java — exactement ce qu'exige un identifiant JPA.
+     * {@code Serializable} est imposé par JPA pour une clé composée.
+     */
+    @Embeddable
+    public record Cle(@Column(name = "merchant_id") UUID merchantId,
+                      @Column(name = "idempotency_key", length = 100) String key) implements Serializable {
+    }
+
+    @EmbeddedId
+    private Cle cle;
 
     @Column(name = "request_hash", nullable = false, length = 64)
     private String requestHash;
@@ -46,8 +60,8 @@ public class IdempotencyRecord implements Persistable<String> {
         // JPA
     }
 
-    public IdempotencyRecord(String key, String requestHash, UUID paymentId, Clock clock) {
-        this.key = key;
+    public IdempotencyRecord(UUID merchantId, String key, String requestHash, UUID paymentId, Clock clock) {
+        this.cle = new Cle(merchantId, key);
         this.requestHash = requestHash;
         this.paymentId = paymentId;
         this.createdAt = clock.instant();
@@ -72,21 +86,22 @@ public class IdempotencyRecord implements Persistable<String> {
         if (!(o instanceof IdempotencyRecord other)) {
             return false;
         }
-        return getKey() != null && getKey().equals(other.getKey());
+        return getId() != null && getId().equals(other.getId());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hashCode(getKey());
+        return Objects.hashCode(getId());
     }
 
     @Override
-    public String getId() { return key; }
+    public Cle getId() { return cle; }
 
     @Override
     public boolean isNew() { return isNew; }
 
-    public String getKey() { return key; }
+    public UUID getMerchantId() { return cle.merchantId(); }
+    public String getKey() { return cle.key(); }
     public String getRequestHash() { return requestHash; }
     public UUID getPaymentId() { return paymentId; }
     public Instant getCreatedAt() { return createdAt; }

@@ -20,22 +20,22 @@ class PaymentTest {
 
     @Test
     void nouveauPaiementEstEnAttenteEnXof() {
-        Payment p = Payment.create(5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", HORLOGE);
+        Payment p = Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), 5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", HORLOGE);
         assertThat(p.getStatus()).isEqualTo(PaymentStatus.PENDING);
         assertThat(p.getCurrency()).isEqualTo("XOF");
     }
 
     @Test
     void montantNulOuNegatifRefuse() {
-        assertThatThrownBy(() -> Payment.create(0, ProviderCode.FLOOZ, "+22896123456", "CMD-1", HORLOGE))
+        assertThatThrownBy(() -> Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), 0, ProviderCode.FLOOZ, "+22896123456", "CMD-1", HORLOGE))
                 .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> Payment.create(-100, ProviderCode.FLOOZ, "+22896123456", "CMD-1", HORLOGE))
+        assertThatThrownBy(() -> Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), -100, ProviderCode.FLOOZ, "+22896123456", "CMD-1", HORLOGE))
                 .isInstanceOf(BusinessException.class);
     }
 
     @Test
     void unStatutFinalNeChangePlus() {
-        Payment p = Payment.create(5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", HORLOGE);
+        Payment p = Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), 5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", HORLOGE);
         p.complete(PaymentStatus.SUCCESS, HORLOGE);
         assertThatThrownBy(() -> p.complete(PaymentStatus.FAILED, HORLOGE))
                 .isInstanceOf(BusinessException.class);
@@ -43,7 +43,7 @@ class PaymentTest {
 
     @Test
     void onNeRevientPasAPending() {
-        Payment p = Payment.create(5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", HORLOGE);
+        Payment p = Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), 5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", HORLOGE);
         assertThatThrownBy(() -> p.complete(PaymentStatus.PENDING, HORLOGE))
                 .isInstanceOf(BusinessException.class);
     }

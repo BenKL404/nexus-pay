@@ -44,6 +44,10 @@ public class Payment {
     @Column(nullable = false, length = 16)
     private ProviderCode provider;
 
+    /** Marchand propriétaire. {@code null} uniquement pour les paiements créés avant les comptes marchands. */
+    @Column(name = "merchant_id", updatable = false)
+    private UUID merchantId;
+
     @Column(name = "payer_phone", nullable = false, length = 20)
     private String payerPhone;
 
@@ -70,13 +74,14 @@ public class Payment {
         // JPA
     }
 
-    public static Payment create(long amount, ProviderCode provider, String payerPhone,
+    public static Payment create(UUID merchantId, long amount, ProviderCode provider, String payerPhone,
                                  String merchantReference, Clock clock) {
         if (amount <= 0) {
             throw new BusinessException(new BusinessError.InvalidAmount(amount));
         }
         Payment p = new Payment();
         p.id = UUID.randomUUID();
+        p.merchantId = merchantId;
         p.amount = amount;
         p.currency = "XOF";
         p.provider = provider;
@@ -149,6 +154,7 @@ public class Payment {
     }
 
     public UUID getId() { return id; }
+    public UUID getMerchantId() { return merchantId; }
     public long getAmount() { return amount; }
     public String getCurrency() { return currency; }
     public ProviderCode getProvider() { return provider; }

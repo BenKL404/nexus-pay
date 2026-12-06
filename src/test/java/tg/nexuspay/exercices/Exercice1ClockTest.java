@@ -24,7 +24,7 @@ class Exercice1ClockTest {
     private static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
 
     private static Payment unPaiement(Clock horloge) {
-        return Payment.create(5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", horloge);
+        return Payment.create(java.util.UUID.fromString("11111111-1111-1111-1111-111111111111"), 5000, ProviderCode.TMONEY, "+22890123456", "CMD-1", horloge);
     }
 
     @Test

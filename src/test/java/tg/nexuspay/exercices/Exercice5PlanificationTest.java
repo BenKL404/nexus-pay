@@ -38,7 +38,7 @@ class Exercice5PlanificationTest {
 
     @Test
     void laTacheDeFondInitieLePaiementSansIntervention() throws Exception {
-        UUID id = paymentService.create(UUID.randomUUID().toString(), new CreatePaymentRequest(
+        UUID id = paymentService.create(tg.nexuspay.MarchandsDeTest.A, UUID.randomUUID().toString(), new CreatePaymentRequest(
                 5000L, ProviderCode.FLOOZ, "+22896123456", "PLANIF-" + UUID.randomUUID()))
                 .payment().getId();
 

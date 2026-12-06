@@ -24,6 +24,7 @@ import tg.nexuspay.payment.PaymentRepository;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@org.springframework.context.annotation.Import(tg.nexuspay.AuthentificationDeTest.class)
 public class PaymentApiTest {
 
     private static final String TMONEY_SECRET = "test-tmoney-secret";

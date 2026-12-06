@@ -44,6 +44,7 @@ import tg.nexuspay.webhook.WebhookService;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@org.springframework.context.annotation.Import(tg.nexuspay.AuthentificationDeTest.class)
 public class WebhookAnticipeTest {
 
     private static final String SECRET = "test-tmoney-secret";

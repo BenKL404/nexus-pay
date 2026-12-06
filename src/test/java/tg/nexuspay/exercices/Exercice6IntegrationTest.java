@@ -75,7 +75,7 @@ class Exercice6IntegrationTest {
     ProviderRegistry providers;
 
     private UUID nouveauPaiement() {
-        return paymentService.create(UUID.randomUUID().toString(), new CreatePaymentRequest(
+        return paymentService.create(tg.nexuspay.MarchandsDeTest.A, UUID.randomUUID().toString(), new CreatePaymentRequest(
                 5000L, ProviderCode.TMONEY, "+22890123456", "HTTP-" + UUID.randomUUID())).payment().getId();
     }
 
