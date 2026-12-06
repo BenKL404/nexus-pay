@@ -234,6 +234,47 @@ public class AuthentificationTest {
     }
 
     @Test
+    void laCommandeChangeLUrlDeNotificationEtLAudite() {
+        UUID id = merchantService.creer("Boutique Ama", "https://ama.example/notifications").marchand().getId();
+        ByteArrayOutputStream capture = new ByteArrayOutputStream();
+
+        new MerchantAdminCommand(merchantService, new PrintStream(capture, true, StandardCharsets.UTF_8))
+                .run(new DefaultApplicationArguments("--changer-url-notification=" + id,
+                        "--url-notification=https://nouveau.ama.example/hooks?jeton=secret123"));
+
+        assertThat(capture.toString(StandardCharsets.UTF_8)).contains("URL de notification modifiée pour Boutique Ama",
+                "https://nouveau.ama.example/hooks?jeton=secret123");
+        assertThat(jdbc.queryForObject("select notification_url from merchants where id = ?", String.class, id))
+                .isEqualTo("https://nouveau.ama.example/hooks?jeton=secret123");
+        List<String> audit = jdbc.queryForList(
+                "select details from audit_events where action = 'MERCHANT_NOTIFICATION_URL_CHANGED' and details like ?",
+                String.class, "merchant=" + id + "%");
+        assertThat(audit).singleElement().asString()
+                .contains("ama.example -> nouveau.ama.example")
+                .as("pas de chemin ni de jeton dans l'audit").doesNotContain("secret123", "/hooks");
+    }
+
+    @Test
+    void unChangementDUrlInvalideEstRefuseSansRienModifier() {
+        UUID id = merchantService.creer("Boutique Yao", "https://yao.example/notifications").marchand().getId();
+
+        for (String url : List.of("ftp://yao.example", "pas une url", " ", "https://" + "a".repeat(500) + ".example")) {
+            assertThatThrownBy(() -> merchantService.changerUrlNotification(id, url))
+                    .as(url).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> merchantService.changerUrlNotification(UUID.randomUUID(), "https://ailleurs.example"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Aucun marchand");
+        for (String[] args : List.of(
+                new String[] {"--changer-url-notification=" + id},
+                new String[] {"--changer-url-notification=pas-un-uuid", "--url-notification=https://yao.example"})) {
+            assertThatThrownBy(() -> new MerchantAdminCommand(merchantService).run(new DefaultApplicationArguments(args)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(jdbc.queryForObject("select notification_url from merchants where id = ?", String.class, id))
+                .isEqualTo("https://yao.example/notifications");
+    }
+
+    @Test
     void desParametresInvalidesSontRefuses() {
         assertThatThrownBy(() -> merchantService.creer(" ", null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> merchantService.creer("Boutique", "ftp://exemple.tg"))

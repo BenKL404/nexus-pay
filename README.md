@@ -46,6 +46,12 @@ Créer un compte marchand (affiche sa clé d'API, une seule fois) :
 java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique" [--url-notification=https://…]
 ```
 
+Changer l'URL de notification d'un compte (les notifications en attente suivent) :
+
+```bash
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --changer-url-notification=<id du marchand> --url-notification=https://…
+```
+
 Le tableau de bord **Nexus Pay** est provisionné dans Grafana : paiements par minute, résultats de l'outbox, latence et taux d'échec des opérateurs, arriéré, webhooks en attente.
 
 ## API

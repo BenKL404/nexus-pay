@@ -8,18 +8,23 @@ import org.springframework.stereotype.Component;
 import tg.nexuspay.merchant.MerchantService;
 
 /**
- * Crée un compte marchand depuis la ligne de commande :
+ * Commandes d'administration des comptes marchands :
  * <pre>
  *   java -jar nexus-pay.jar --creer-marchand="Boutique Kofi" [--url-notification=https://…]
+ *   java -jar nexus-pay.jar --changer-url-notification=&lt;id du marchand&gt; --url-notification=https://…
  * </pre>
- * Affiche la clé d'API et le secret de notification. <b>Ils ne seront plus jamais affichés</b> : seule
- * l'empreinte de la clé est conservée. Sans l'option, ce composant ne fait rien.
+ * La création affiche la clé d'API et le secret de notification. <b>Ils ne seront plus jamais affichés</b> :
+ * seule l'empreinte de la clé est conservée. Sans l'une de ces options, ce composant ne fait rien.
  */
 @Component
 public class MerchantAdminCommand implements ApplicationRunner {
 
     static final String OPTION = "creer-marchand";
     static final String OPTION_URL = "url-notification";
+    static final String OPTION_CHANGER_URL = "changer-url-notification";
+
+    /** Options qui font démarrer l'application en mode commande (voir {@code NexusPayApplication.main}). */
+    static final java.util.List<String> COMMANDES = java.util.List.of(OPTION, OPTION_CHANGER_URL);
 
     private final MerchantService merchants;
     private final PrintStream sortie;
@@ -41,6 +46,10 @@ public class MerchantAdminCommand implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        if (args.containsOption(OPTION_CHANGER_URL)) {
+            changerUrl(args);
+            return;
+        }
         if (!args.containsOption(OPTION)) {
             return;
         }
@@ -60,6 +69,24 @@ public class MerchantAdminCommand implements ApplicationRunner {
         sortie.println();
         sortie.println("Transmettez la clé et le secret au marchand par un canal sûr.");
         sortie.println("Ils ne seront plus jamais affichés : seule l'empreinte de la clé est conservée.");
+        sortie.println();
+    }
+
+    private void changerUrl(ApplicationArguments args) {
+        java.util.UUID id;
+        try {
+            id = java.util.UUID.fromString(premiere(args, OPTION_CHANGER_URL));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("--" + OPTION_CHANGER_URL + " attend l'identifiant (UUID) du marchand.");
+        }
+        if (!args.containsOption(OPTION_URL)) {
+            throw new IllegalArgumentException("--" + OPTION_CHANGER_URL + " exige --" + OPTION_URL + "=https://…");
+        }
+        var m = merchants.changerUrlNotification(id, premiere(args, OPTION_URL));
+        sortie.println();
+        sortie.println("URL de notification modifiée pour " + m.getName() + " (" + m.getId() + ") :");
+        sortie.println("  " + m.getNotificationUrl());
+        sortie.println("Les notifications en attente partiront vers cette URL à leur prochaine tentative.");
         sortie.println();
     }
 
