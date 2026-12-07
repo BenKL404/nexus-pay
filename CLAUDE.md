@@ -16,7 +16,7 @@ codes d'erreur) restent en anglais. Garder cette convention.
 ```bash
 docker compose up -d                        # PostgreSQL + Prometheus (:9090) + Grafana (:3000), sur 127.0.0.1
 NEXUSPAY_DB_PORT=5436 docker compose up -d  # si 5432 est pris : sur cette machine, 5432 à 5434 et 5440 le sont par d'autres projets
-DB_URL=jdbc:postgresql://localhost:5436/nexuspay ./mvnw spring-boot:run   # API :8080, supervision :8081
+DB_URL=jdbc:postgresql://localhost:5436/nexuspay NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true ./mvnw spring-boot:run   # API :8080, supervision :8081
 java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Nom"      # crée un compte, affiche sa clé
 ./mvnw verify                               # compilation + tous les tests (~30 s, dont PostgreSQL via Docker)
 ./mvnw test -Dtest=PaymentApiTest           # une classe de test
@@ -127,7 +127,11 @@ jamais « insérer puis rattraper le doublon » dans une même transaction ; lir
 **Signature des webhooks.** Le corps est reçu en `byte[]` brut dans `WebhookController` parce que le HMAC
 porte sur les octets exacts envoyés par l'opérateur. Ne pas remplacer ce paramètre par un DTO désérialisé :
 Jackson normaliserait le JSON et la signature ne correspondrait plus. La comparaison passe par
-`Hashing.constantTimeEquals`.
+`Hashing.constantTimeEquals`. La route est ouverte à tous et la signature ne se vérifie qu'une fois le corps en
+mémoire : `WebhookController.lireCorps` le lit donc **borné** (`nexuspay.webhooks.max-body-size`, 16 Ko), refuse
+un `Content-Length` trop grand sans rien lire et coupe un corps par morceaux au premier octet de trop (413
+`PAYLOAD_TOO_LARGE`). Ne pas revenir à `@RequestBody byte[]`, qui lit tout. Vérifié par `WebhookTailleTest`
+(vrai serveur : MockMvc annonce toujours la longueur et ne peut pas tester l'envoi par morceaux).
 
 **Machine à états.** Les transitions de statut vivent dans l'entité (`Payment.complete`), pas dans le
 service : `PENDING → SUCCESS/FAILED` uniquement, un statut final est définitif. `WebhookService` ajoute
@@ -648,3 +652,11 @@ Les montants sont des `long` en francs CFA (XOF), devise sans centimes. Ne jamai
 Les secrets de webhook ont des valeurs par défaut de développement dans `application.yml`
 (`dev-tmoney-secret`, etc.) surchargées par les variables d'environnement `TMONEY_WEBHOOK_SECRET` /
 `FLOOZ_WEBHOOK_SECRET`. Ne pas committer de vrai secret dans ce fichier.
+
+Ces valeurs étant publiques, quiconque les connaît forge un webhook `SUCCESS` (constaté sur l'application lancée
+avant correction). Le constructeur de `WebhookProperties` **refuse donc de démarrer** avec un secret absent, de
+développement ou de moins de 32 caractères, sauf `nexuspay.webhooks.allow-dev-secrets=true`
+(`NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true`) : posé dans les propriétés de test, dans les propriétés par défaut
+du mode commande (pas de serveur web, aucun webhook reçu) et à passer à la main en développement local. Un
+secret absent est refusé même avec le drapeau. Les messages nomment la variable, jamais la valeur. Tests :
+`WebhookPropertiesTest`. Non traité : le mot de passe de base par défaut (`DB_PASSWORD`, `nexuspay`).

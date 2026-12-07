@@ -31,6 +31,7 @@ import tg.nexuspay.common.BusinessError.WebhookStatusConflict;
 import tg.nexuspay.common.BusinessException;
 import tg.nexuspay.common.NotFoundException;
 import tg.nexuspay.webhook.InvalidSignatureException;
+import tg.nexuspay.webhook.WebhookTooLargeException;
 
 /**
  * Toutes les erreurs sont renvoyées au format RFC 9457 (Problem Details) avec un code stable.
@@ -82,6 +83,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(InvalidSignatureException.class)
     public ProblemDetail invalidSignature(InvalidSignatureException e) {
         return problem(HttpStatus.UNAUTHORIZED, "INVALID_SIGNATURE", e.getMessage());
+    }
+
+    @ExceptionHandler(WebhookTooLargeException.class)
+    public ProblemDetail webhookTooLarge(WebhookTooLargeException e) {
+        return problem(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", e.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

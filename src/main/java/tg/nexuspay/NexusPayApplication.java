@@ -24,7 +24,9 @@ public class NexusPayApplication {
             // Commande d'administration : pas de serveur web ni de tâche de fond, puis on s'arrête.
             application.setWebApplicationType(WebApplicationType.NONE);
             application.setDefaultProperties(Map.of("nexuspay.outbox.scheduling-enabled", "false",
-                    "nexuspay.reconciliation.scheduling-enabled", "false"));
+                    "nexuspay.reconciliation.scheduling-enabled", "false",
+                    // Pas de serveur web : aucun webhook reçu, les secrets ne servent pas.
+                    "nexuspay.webhooks.allow-dev-secrets", "true"));
             System.exit(SpringApplication.exit(application.run(args)));
         }
         application.run(args);

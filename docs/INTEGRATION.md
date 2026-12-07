@@ -988,10 +988,12 @@ Prérequis : Docker et Java 21.
 
 ```bash
 docker compose up -d postgres     # base de données
-./mvnw spring-boot:run            # API sur http://localhost:8080
+NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true ./mvnw spring-boot:run   # API sur http://localhost:8080
 ```
 
-Si le port 5432 est déjà pris sur votre machine : `NEXUSPAY_DB_PORT=5436 docker compose up -d postgres` (ou un autre port libre), puis `DB_URL=jdbc:postgresql://localhost:5436/nexuspay ./mvnw spring-boot:run`.
+La variable `NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true` autorise les secrets de développement des opérateurs, publics : sans elle, l'application refuse de démarrer. Elle n'a sa place que sur votre poste.
+
+Si le port 5432 est déjà pris sur votre machine : `NEXUSPAY_DB_PORT=5436 docker compose up -d postgres` (ou un autre port libre), puis lancez l'application avec en plus `DB_URL=jdbc:postgresql://localhost:5436/nexuspay`.
 
 Créez ensuite un compte de test, qui vous donne une clé d'API :
 
