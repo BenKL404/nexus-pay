@@ -13,7 +13,7 @@ import tg.nexuspay.audit.AuditService;
 import tg.nexuspay.provider.ProviderCode;
 
 /**
- * Anomalie : l'opérateur confirme un paiement que Nexus Pay a déjà fait expirer.
+ * Anomalie : l'opérateur confirme un paiement que Nexus Pay a déjà fait expirer, ou que le marchand a annulé.
  * <p>
  * Le client a donc été débité, mais le paiement reste FAILED : un statut final ne change jamais (promesse
  * faite aux intégrateurs), et le marchand a peut-être déjà annulé la commande. Le client doit être
@@ -28,6 +28,7 @@ import tg.nexuspay.provider.ProviderCode;
 public class LateSuccessRecorder {
 
     public static final String ACTION = "LATE_SUCCESS_AFTER_EXPIRY";
+    public static final String ACTION_ANNULATION = "LATE_SUCCESS_AFTER_CANCELLATION";
 
     private static final Logger log = LoggerFactory.getLogger(LateSuccessRecorder.class);
 
@@ -47,21 +48,25 @@ public class LateSuccessRecorder {
 
     public void signaler(Payment payment, ProviderCode provider) {
         Boolean premiereFois = nouvelleTransaction.execute(s -> {
-            if (auditEvents.existsByPaymentIdAndAction(payment.getId(), ACTION)) {
+            boolean expire = payment.getExpiredAt() != null;
+            String action = expire ? ACTION : ACTION_ANNULATION;
+            if (auditEvents.existsByPaymentIdAndAction(payment.getId(), action)) {
                 return false;
             }
-            audit.record(ACTION, payment.getId(), "SUCCESS reçu de " + provider + " après expiration le "
-                    + payment.getExpiredAt() + " : client débité, paiement maintenu FAILED, remboursement manuel nécessaire");
+            audit.record(action, payment.getId(), "SUCCESS reçu de " + provider + " après "
+                    + (expire ? "expiration le " + payment.getExpiredAt() : "annulation le " + payment.getCancelledAt())
+                    + " : client débité, paiement maintenu FAILED, remboursement manuel nécessaire");
             return true;
         });
         if (Boolean.TRUE.equals(premiereFois)) {
             Counter.builder("nexuspay.payments.late.success")
-                    .description("Paiements confirmés par l'opérateur après leur expiration (remboursement manuel)")
+                    .description("Paiements confirmés par l'opérateur après leur expiration ou annulation (remboursement manuel)")
                     .tag("provider", provider.name())
                     .register(metrics)
                     .increment();
-            log.error("Paiement {} confirmé par {} après son expiration : client débité, paiement FAILED. "
-                    + "Remboursement manuel nécessaire.", payment.getId(), provider);
+            log.error("Paiement {} confirmé par {} après son {} : client débité, paiement FAILED. "
+                    + "Remboursement manuel nécessaire.", payment.getId(), provider,
+                    payment.getExpiredAt() != null ? "expiration" : "annulation");
         }
     }
 }

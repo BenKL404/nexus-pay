@@ -33,7 +33,8 @@ public class PaymentMetrics implements MeterBinder {
         WEBHOOK("webhook"),
         WEBHOOK_ANTICIPE("webhook_anticipe"),
         ABANDON_OUTBOX("abandon_outbox"),
-        EXPIRATION("expiration");
+        EXPIRATION("expiration"),
+        ANNULATION("annulation");
 
         private final String etiquette;
 

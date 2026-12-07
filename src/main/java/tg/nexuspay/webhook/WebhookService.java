@@ -97,7 +97,7 @@ public class WebhookService {
             return new Resultat.Applique(payment); // notification rejouée : rien à faire
         }
         if (payment.getStatus().isFinal()) {
-            if (payment.getExpiredAt() != null && notification.status() == PaymentStatus.SUCCESS) {
+            if (payment.termineSansOperateur() && notification.status() == PaymentStatus.SUCCESS) {
                 succesTardifs.signaler(payment, provider);
             }
             log.warn("Webhook en conflit pour le paiement {} : statut actuel={}, reçu={}",
@@ -168,7 +168,7 @@ public class WebhookService {
             return false; // déjà appliqué par un webhook arrivé ensuite
         }
         if (payment.getStatus().isFinal()) {
-            if (payment.getExpiredAt() != null && p.status() == PaymentStatus.SUCCESS) {
+            if (payment.termineSansOperateur() && p.status() == PaymentStatus.SUCCESS) {
                 succesTardifs.signaler(payment, p.provider());
             }
             // On ne lève pas : l'exception annulerait aussi le DELETE, et la notification reviendrait à chaque

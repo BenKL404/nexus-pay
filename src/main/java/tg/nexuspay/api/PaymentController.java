@@ -93,6 +93,15 @@ public class PaymentController {
         return PaymentResponse.from(paymentService.getForMerchant(marchand.merchantId(), id));
     }
 
+    /**
+     * Annule un paiement encore {@code PENDING} (voir {@link PaymentService#annuler}). Pas de corps ni de clé
+     * d'idempotence : l'opération est idempotente par nature, la rejouer renvoie le même paiement annulé.
+     */
+    @PostMapping("/{id}/cancel")
+    public PaymentResponse cancel(@AuthenticationPrincipal MerchantPrincipal marchand, @PathVariable UUID id) {
+        return PaymentResponse.from(paymentService.annuler(marchand.merchantId(), id));
+    }
+
     @GetMapping("/{id}/audit")
     public List<AuditEntry> audit(@AuthenticationPrincipal MerchantPrincipal marchand, @PathVariable UUID id) {
         paymentService.getForMerchant(marchand.merchantId(), id); // 404 si inexistant ou d'un autre marchand

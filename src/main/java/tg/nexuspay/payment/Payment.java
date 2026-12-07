@@ -71,6 +71,9 @@ public class Payment {
     @Column(name = "expired_at")
     private Instant expiredAt;
 
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
+
     @Version
     private Long version; // null tant que non persisté : Spring Data fait alors un INSERT, pas un merge
 
@@ -128,6 +131,23 @@ public class Payment {
     }
 
     /**
+     * Le marchand renonce au paiement avant la validation du client : FAILED, avec sa date d'annulation.
+     * <p>
+     * Même raisonnement que {@link #expire} : pas de nouveau statut. Nexus Pay cesse d'attendre, mais aucun
+     * opérateur ne sait annuler une demande déjà envoyée au téléphone du client : s'il la valide quand même, le
+     * SUCCESS reçu est tracé comme une anomalie à rembourser ({@code LateSuccessRecorder}).
+     */
+    public void cancel(Clock clock) {
+        complete(PaymentStatus.FAILED, clock);
+        this.cancelledAt = this.updatedAt;
+    }
+
+    /** Terminé par Nexus Pay sans réponse de l'opérateur (expiré ou annulé) : un SUCCESS ultérieur est une anomalie. */
+    public boolean termineSansOperateur() {
+        return expiredAt != null || cancelledAt != null;
+    }
+
+    /**
      * Deux {@code Payment} sont égaux s'ils représentent la même ligne en base, c'est-à-dire le même id.
      * <p>
      * Pourquoi l'id seul, et pas les autres champs :
@@ -180,4 +200,5 @@ public class Payment {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public Instant getExpiredAt() { return expiredAt; }
+    public Instant getCancelledAt() { return cancelledAt; }
 }
