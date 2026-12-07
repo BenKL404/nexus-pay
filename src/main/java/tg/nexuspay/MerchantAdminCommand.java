@@ -13,7 +13,7 @@ import tg.nexuspay.merchant.MerchantService;
  * <pre>
  *   java -jar nexus-pay.jar --creer-marchand="Boutique Kofi" [--url-notification=https://…]
  *   java -jar nexus-pay.jar --changer-url-notification=&lt;id du marchand&gt; --url-notification=https://…
- *   java -jar nexus-pay.jar --renouveler-cle=&lt;id du marchand&gt;
+ *   java -jar nexus-pay.jar --renouveler-cle=&lt;id du marchand&gt; [--recouvrement=P7D]
  *   java -jar nexus-pay.jar --desactiver-marchand=&lt;id du marchand&gt;
  *   java -jar nexus-pay.jar --reactiver-marchand=&lt;id du marchand&gt;
  * </pre>
@@ -29,6 +29,7 @@ public class MerchantAdminCommand implements ApplicationRunner {
 
     /** Options qui font démarrer l'application en mode commande (voir {@code NexusPayApplication.main}). */
     static final String OPTION_RENOUVELER_CLE = "renouveler-cle";
+    static final String OPTION_RECOUVREMENT = "recouvrement";
     static final String OPTION_DESACTIVER = "desactiver-marchand";
     static final String OPTION_REACTIVER = "reactiver-marchand";
     static final java.util.List<String> COMMANDES = java.util.List.of(
@@ -71,12 +72,25 @@ public class MerchantAdminCommand implements ApplicationRunner {
     }
 
     private void renouvelerCle(ApplicationArguments args) {
-        MerchantService.NouvelleCle n = merchants.renouvelerCle(identifiant(args, OPTION_RENOUVELER_CLE));
+        java.time.Duration recouvrement = java.time.Duration.ZERO;
+        if (args.containsOption(OPTION_RECOUVREMENT)) {
+            String valeur = premiere(args, OPTION_RECOUVREMENT);
+            try {
+                recouvrement = java.time.Duration.parse(valeur);
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new IllegalArgumentException("--" + OPTION_RECOUVREMENT + " attend une durée ISO 8601, par exemple"
+                        + " PT24H ou P7D : " + valeur);
+            }
+        }
+        MerchantService.NouvelleCle n = merchants.renouvelerCle(identifiant(args, OPTION_RENOUVELER_CLE), recouvrement);
         // Sur la sortie standard, jamais dans les journaux (voir la création).
         sortie.println();
         sortie.println("Clé d'API renouvelée pour " + n.marchand().getName() + " (" + n.marchand().getId() + ") :");
         sortie.println("  nouvelle clé d'API    : " + n.cleApi());
-        sortie.println("  ancienne clé          : " + n.anciennePrefixe() + "… refusée dès maintenant");
+        for (String ancienne : n.anciensPrefixes()) {
+            sortie.println("  ancienne clé          : " + ancienne + "… " + (recouvrement.isZero()
+                    ? "refusée dès maintenant" : "acceptée jusqu'au " + n.finAnciennes() + " (UTC)"));
+        }
         if (!n.marchand().isActive()) {
             sortie.println("  attention             : le compte est désactivé, la nouvelle clé sera refusée aussi.");
         }

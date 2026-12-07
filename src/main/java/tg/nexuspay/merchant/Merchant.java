@@ -16,7 +16,7 @@ import org.springframework.data.domain.Persistable;
 /**
  * Un marchand : le client de Nexus Pay qui intègre l'API.
  * <p>
- * La clé d'API n'est jamais conservée, seulement son empreinte SHA-256 ({@code apiKeyHash}). Une
+ * La clé d'API n'est jamais conservée, seulement son empreinte SHA-256, dans {@link MerchantApiKey}. Une
  * empreinte simple suffit ici, contrairement à un mot de passe : la clé est une valeur aléatoire de
  * 256 bits, impossible à deviner par force brute, donc inutile de la ralentir avec bcrypt. Et une
  * empreinte déterministe permet de retrouver le marchand par simple recherche indexée.
@@ -37,12 +37,6 @@ public class Merchant implements Persistable<UUID> {
     @Column(nullable = false, length = 100)
     private String name;
 
-    @Column(name = "api_key_hash", nullable = false, unique = true, length = 64)
-    private String apiKeyHash;
-
-    @Column(name = "api_key_prefix", nullable = false, length = 16)
-    private String apiKeyPrefix;
-
     @Column(name = "notification_url", length = 500)
     private String notificationUrl;
 
@@ -62,13 +56,10 @@ public class Merchant implements Persistable<UUID> {
         // JPA
     }
 
-    static Merchant create(String name, String apiKeyHash, String apiKeyPrefix, String notificationUrl,
-                           String notificationSecret, Clock clock) {
+    static Merchant create(String name, String notificationUrl, String notificationSecret, Clock clock) {
         Merchant m = new Merchant();
         m.id = UUID.randomUUID();
         m.name = name;
-        m.apiKeyHash = apiKeyHash;
-        m.apiKeyPrefix = apiKeyPrefix;
         m.notificationUrl = notificationUrl;
         m.notificationSecret = notificationSecret;
         m.active = true;
@@ -112,16 +103,9 @@ public class Merchant implements Persistable<UUID> {
         this.active = actif;
     }
 
-    /** Remplace la clé d'API : l'ancienne cesse de fonctionner dès la validation de la transaction. */
-    void remplacerCle(String apiKeyHash, String apiKeyPrefix) {
-        this.apiKeyHash = apiKeyHash;
-        this.apiKeyPrefix = apiKeyPrefix;
-    }
-
     @Override
     public UUID getId() { return id; }
     public String getName() { return name; }
-    public String getApiKeyPrefix() { return apiKeyPrefix; }
     public String getNotificationUrl() { return notificationUrl; }
     public String getNotificationSecret() { return notificationSecret; }
     public boolean isActive() { return active; }

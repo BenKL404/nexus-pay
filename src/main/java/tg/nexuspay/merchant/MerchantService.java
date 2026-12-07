@@ -34,16 +34,25 @@ public class MerchantService {
     public record NouveauMarchand(Merchant marchand, String cleApi, String secretNotification) {
     }
 
-    /** Nouvelle clé d'API, affichée une seule fois, et préfixe de l'ancienne pour que l'administrateur la reconnaisse. */
-    public record NouvelleCle(Merchant marchand, String cleApi, String anciennePrefixe) {
+    /** Plus longue période pendant laquelle l'ancienne et la nouvelle clé fonctionnent ensemble. */
+    public static final java.time.Duration RECOUVREMENT_MAX = java.time.Duration.ofDays(30);
+
+    /**
+     * Nouvelle clé d'API, affichée une seule fois, et anciennes clés encore valides au moment du renouvellement,
+     * avec la date jusqu'à laquelle elles restent acceptées ({@code finAnciennes}).
+     */
+    public record NouvelleCle(Merchant marchand, String cleApi, java.util.List<String> anciensPrefixes,
+                              java.time.Instant finAnciennes) {
     }
 
     private final MerchantRepository merchants;
+    private final MerchantApiKeyRepository cles;
     private final AuditService audit;
     private final Clock clock;
 
-    public MerchantService(MerchantRepository merchants, AuditService audit, Clock clock) {
+    public MerchantService(MerchantRepository merchants, MerchantApiKeyRepository cles, AuditService audit, Clock clock) {
         this.merchants = merchants;
+        this.cles = cles;
         this.audit = audit;
         this.clock = clock;
     }
@@ -60,8 +69,9 @@ public class MerchantService {
         }
         String cle = PREFIXE_CLE + aleatoire();
         String secret = PREFIXE_SECRET + aleatoire();
-        Merchant m = Merchant.create(nom.strip(), Hashing.sha256Hex(cle), prefixe(cle), urlNotification, secret, clock);
+        Merchant m = Merchant.create(nom.strip(), urlNotification, secret, clock);
         merchants.save(m);
+        cles.save(new MerchantApiKey(m.getId(), Hashing.sha256Hex(cle), prefixe(cle), clock.instant()));
         return new NouveauMarchand(m, cle, secret);
     }
 
@@ -103,20 +113,35 @@ public class MerchantService {
     }
 
     /**
-     * Remplace la clé d'API d'un marchand, sans période de recouvrement : l'ancienne est refusée dès la
-     * validation (le filtre d'authentification interroge la base à chaque requête). C'est la réponse à une
-     * fuite. Le compte garde son état actif ou désactivé.
+     * Donne au marchand une nouvelle clé d'API. Les clés encore valides le restent pendant {@code recouvrement},
+     * puis sont refusées :
+     * <ul>
+     *   <li>{@code Duration.ZERO} : refusées dès la validation (le filtre d'authentification interroge la base
+     *       à chaque requête). C'est la réponse à une fuite ;</li>
+     *   <li>une durée positive (au plus {@link #RECOUVREMENT_MAX}) : rotation planifiée, le marchand déploie la
+     *       nouvelle clé sans interruption.</li>
+     * </ul>
+     * Une ancienne clé n'est jamais prolongée : si elle expirait déjà plus tôt, elle garde sa date. Le compte
+     * garde son état actif ou désactivé.
      */
     @Transactional
-    public NouvelleCle renouvelerCle(UUID merchantId) {
+    public NouvelleCle renouvelerCle(UUID merchantId, java.time.Duration recouvrement) {
+        if (recouvrement == null || recouvrement.isNegative() || recouvrement.compareTo(RECOUVREMENT_MAX) > 0) {
+            throw new IllegalArgumentException("La période de recouvrement doit être comprise entre 0 et "
+                    + RECOUVREMENT_MAX.toDays() + " jours : " + recouvrement);
+        }
         Merchant m = trouver(merchantId);
-        String ancien = m.getApiKeyPrefix();
+        java.time.Instant maintenant = clock.instant();
+        java.time.Instant fin = maintenant.plus(recouvrement);
+        java.util.List<String> anciennes = cles.clesValides(merchantId, maintenant).stream()
+                .map(MerchantApiKey::getKeyPrefix).toList();
+        cles.expirerAuPlusTard(merchantId, fin);
         String cle = PREFIXE_CLE + aleatoire();
-        m.remplacerCle(Hashing.sha256Hex(cle), prefixe(cle));
+        cles.save(new MerchantApiKey(merchantId, Hashing.sha256Hex(cle), prefixe(cle), maintenant));
         // Les préfixes ne sont pas secrets (8 caractères aléatoires sur 43) : ils servent à reconnaître une clé.
-        audit.record("MERCHANT_API_KEY_RENEWED", null, "merchant=" + merchantId + " clé " + ancien + "… remplacée par "
-                + m.getApiKeyPrefix() + "…");
-        return new NouvelleCle(m, cle, ancien);
+        audit.record("MERCHANT_API_KEY_RENEWED", null, "merchant=" + merchantId + " nouvelle clé " + prefixe(cle)
+                + "… ; anciennes " + anciennes.stream().map(p -> p + "…").toList() + " valides jusqu'au " + fin);
+        return new NouvelleCle(m, cle, anciennes, fin);
     }
 
     private Merchant trouver(UUID merchantId) {
@@ -150,7 +175,7 @@ public class MerchantService {
         if (cleApi == null || !cleApi.startsWith(PREFIXE_CLE)) {
             return Optional.empty();
         }
-        return merchants.findByApiKeyHashAndActiveTrue(Hashing.sha256Hex(cleApi));
+        return cles.marchandActifPourCle(Hashing.sha256Hex(cleApi), clock.instant());
     }
 
     /** 32 octets aléatoires (256 bits), en Base64 sans caractère spécial pour une URL ou un en-tête. */

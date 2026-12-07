@@ -195,15 +195,16 @@ marchand par test, pointant vers un `FauxOperateur` **statique fermé à l'arrê
 ### Authentification des marchands
 
 `/api/v1/payments/**` exige `Authorization: Bearer np_…`. `ApiKeyAuthenticationFilter` hache la clé
-(SHA-256) et cherche un marchand **actif** de même empreinte ; le contrôleur reçoit le marchand par
+(SHA-256) et cherche une clé **non expirée** de même empreinte, appartenant à un marchand **actif** ; le contrôleur reçoit le marchand par
 `@AuthenticationPrincipal MerchantPrincipal`. `/api/v1/webhooks/**` reste ouvert : les opérateurs
 s'authentifient par signature HMAC, pas par clé. Tout le reste (supervision sur 8081, `/error`) est ouvert
 par une seconde chaîne de filtres.
 
 Règles à respecter :
 
-- **Jamais la clé en clair en base** : seulement `api_key_hash` (SHA-256 ; suffisant pour une clé
-  aléatoire de 256 bits, bcrypt inutile) et `api_key_prefix` (11 caractères). Le secret de notification,
+- **Jamais la clé en clair en base** : seulement `key_hash` (SHA-256 ; suffisant pour une clé
+  aléatoire de 256 bits, bcrypt inutile) et `key_prefix` (11 caractères), dans `merchant_api_keys`
+  (migration `V10`, qui a repris les anciennes colonnes de `merchants`). Le secret de notification,
   lui, est en clair : il servira à signer.
 - **Le paiement d'un autre marchand répond 404**, identique à un paiement inexistant
   (`PaymentService.getForMerchant`). Jamais 403 : il révélerait l'existence du paiement. La recherche par
@@ -225,13 +226,17 @@ validation qu'à la création, audit `MERCHANT_NOTIFICATION_URL_CHANGED` sans `p
 une URL peut porter un jeton). Toute nouvelle option de commande doit être ajoutée à
 `MerchantAdminCommand.COMMANDES`, sinon `main` démarre le serveur web ; une seule commande par appel.
 
-**Clé et état du compte** : `--renouveler-cle=<id>` remplace la clé **sans période de recouvrement** (l'ancienne
-est refusée dès la validation : `ApiKeyAuthenticationFilter` interroge la base à chaque requête, aucun cache) ;
-la nouvelle clé n'est affichée que sur la sortie standard, l'audit `MERCHANT_API_KEY_RENEWED` ne garde que les
-préfixes. `--desactiver-marchand=<id>` / `--reactiver-marchand=<id>` : audit seulement si l'état change. Un compte
+**Clé et état du compte** : un marchand peut avoir **plusieurs clés valides** (`merchant_api_keys`, `expires_at`
+nul = sans limite ; une clé révoquée est une clé expirée, jamais supprimée). `--renouveler-cle=<id>
+[--recouvrement=P7D]` crée une clé et fixe la fin des anciennes à maintenant + recouvrement (0 par défaut :
+refusées dès la validation, car `ApiKeyAuthenticationFilter` interroge la base à chaque requête, aucun cache ;
+30 jours au plus). La fin n'est fixée que par l'`UPDATE` conditionnel `expirerAuPlusTard`, qui **ne prolonge
+jamais** une clé : un renouvellement immédiat coupe aussi une clé en recouvrement. Authentification : clé non
+expirée (`expires_at > maintenant`, borne exclue) **et** marchand actif. La nouvelle clé n'est affichée que sur
+la sortie standard, l'audit `MERCHANT_API_KEY_RENEWED` ne garde que les préfixes. `--desactiver-marchand=<id>` / `--reactiver-marchand=<id>` : audit seulement si l'état change. Un compte
 désactivé reçoit `401` mais ses paiements en cours sont **toujours traités et notifiés** (aucun filtre sur
-`active` hors authentification ; vérifié par `NotificationTest`). La rotation planifiée avec recouvrement
-(plusieurs clés valides) reste à faire : issue #9.
+`active` hors authentification ; vérifié par `NotificationTest`). Tests de rotation : `RotationClesTest` (horloge
+de test) et sa variante PostgreSQL.
 
 **Tests** : les marchands de test A, B et C (désactivé) sont créés par la migration **de test**
 `src/test/resources/db/migration/V5_1__marchands_de_test.sql` (absente du jar) ; leurs clés sont dans
@@ -393,8 +398,8 @@ compris celles qui ont leur propre contexte Spring. Conséquences pour l'outbox 
 fait partie du contrat : **tout changement de point d'entrée, de champ, de code d'erreur, de statut HTTP ou
 de comportement observable doit le mettre à jour dans la même pull request.** Ses exemples de réponse ont
 été produits par l'API réelle ; en ajouter un, c'est le capturer sur l'application lancée, pas l'écrire de
-mémoire. Il documente aussi honnêtement les limites actuelles (renouvellement
-de clé sans période de transition, URL de notification non modifiable par l'API) : les retirer du guide quand elles
+mémoire. Il documente aussi honnêtement les limites actuelles (clé
+renouvelable seulement sur demande, URL de notification non modifiable par l'API) : les retirer du guide quand elles
 sont levées. Les récepteurs de notifications Python et Node.js du guide ont été exécutés tels quels contre
 l'application ; en cas de changement du format de signature, les ré-éprouver de la même façon.
 
