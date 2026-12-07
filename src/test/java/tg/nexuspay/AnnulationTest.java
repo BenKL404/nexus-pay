@@ -126,15 +126,12 @@ public class AnnulationTest {
     @Test
     void annulerDeuxFoisRenvoieLeMemePaiement() throws Exception {
         UUID id = creer();
-        mvc.perform(post("/api/v1/payments/{id}/cancel", id)).andExpect(status().isOk());
+        String premiere = mvc.perform(post("/api/v1/payments/{id}/cancel", id)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
         String seconde = mvc.perform(post("/api/v1/payments/{id}/cancel", id)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        // Comparé à une relecture et non à la première réponse : celle-ci porte les nanosecondes de l'horloge,
-        // la base n'en garde que les microsecondes (comme pour toute réponse qui suit une écriture).
-        String relu = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/payments/{id}", id))
-                .andReturn().getResponse().getContentAsString();
-        assertThat(seconde).isEqualTo(relu);
+        assertThat(seconde).isEqualTo(premiere);
         assertThat(audit(id, "PAYMENT_CANCELLED")).hasSize(1);
     }
 

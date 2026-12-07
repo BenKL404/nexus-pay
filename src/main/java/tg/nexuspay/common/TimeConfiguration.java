@@ -14,12 +14,16 @@ import org.springframework.context.annotation.Configuration;
  * <p>
  * Aucun code métier n'appelle {@code Instant.now()} : chacun reçoit cette horloge, ce qui permet
  * aux tests d'en substituer une qu'ils contrôlent.
+ * <p>
+ * <b>Tronquée à la microseconde</b> ({@link Clock#tick}) : c'est la précision de {@code TIMESTAMP} en base
+ * (PostgreSQL comme H2). Avec la nanoseconde, la réponse à une écriture (objet encore en mémoire) et une relecture
+ * (valeur venue de la base) donnaient deux textes différents pour la même date (vérifié par {@code PrecisionDatesTest}).
  */
 @Configuration
 public class TimeConfiguration {
 
     @Bean
     public Clock clock() {
-        return Clock.systemUTC();
+        return Clock.tick(Clock.systemUTC(), java.time.Duration.ofNanos(1_000));
     }
 }
