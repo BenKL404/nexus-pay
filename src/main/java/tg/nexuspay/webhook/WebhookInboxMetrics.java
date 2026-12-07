@@ -14,8 +14,8 @@ import org.springframework.stereotype.Component;
  * <p>
  * En temps normal, une notification ne reste en attente qu'une seconde ou deux. Une notification qui vieillit
  * désigne une référence qu'aucun paiement ne porte : appel opérateur jamais abouti chez nous, ou erreur de
- * l'opérateur. {@code nexuspay_webhook_inbox_oldest_age_seconds} est le signal à surveiller ; ces lignes ne
- * sont jamais supprimées automatiquement, elles attendent une investigation.
+ * l'opérateur. {@code nexuspay_webhook_inbox_oldest_age_seconds} est le signal à surveiller ; au-delà de
+ * {@code nexuspay.webhook-inbox.orphan-after}, {@link WebhookOrphans} les archive pour investigation.
  * <p>
  * Mêmes règles que {@code OutboxMetrics} : la jauge tient ce bean (référence faible), et renvoie {@code NaN}
  * plutôt que de lever.

@@ -111,7 +111,15 @@ enregistre la référence : les deux transactions peuvent se croiser sans se voi
 toujours les deux. Le `DELETE` conditionnel de `WebhookInbox.retirer` arbitre entre instances. Une
 notification devenue contradictoire à la réconciliation est tracée (`WEBHOOK_CONFLICT`) et retirée, **sans
 lever** — une exception annulerait le `DELETE` et la ferait revenir à chaque passage. Une notification
-dont aucune référence n'apparaît reste indéfiniment : voir la jauge `nexuspay_webhook_inbox_oldest_age_seconds`.
+dont aucune référence n'apparaît est **archivée comme orpheline** après `nexuspay.webhook-inbox.orphan-after`
+(1 h) par `WebhookOrphans` (étape de `OutboxScheduling.run` juste après la réconciliation) : déplacée dans
+`webhook_orphans` (migration `V9`), audit `WEBHOOK_ORPHANED`, compteur, journal WARN. Même arbitrage par le
+`DELETE` conditionnel ; la condition « aucun paiement » est une constante SQL partagée par la recherche et la
+relecture. `webhook_orphans` n'a **pas** de contrainte d'unicité : un webhook renvoyé après archivage est
+archivé une seconde fois (une violation invaliderait la transaction PostgreSQL). Le délai doit dépasser la
+fenêtre de reprise de l'outbox (baux + délais de reprise, 3 min par défaut) : **vérifié au démarrage**. Une
+référence qui apparaîtrait après l'archivage ne serait plus réconciliée : c'est au rapprochement (#7) de
+l'attraper.
 
 Piège PostgreSQL : une violation de contrainte **invalide toute la transaction** (H2 laisse continuer). Ne
 jamais « insérer puis rattraper le doublon » dans une même transaction ; lire d'abord.
@@ -135,7 +143,7 @@ dans les `TransactionTemplate` de `OutboxDispatcher`).
 
 ### Expiration des paiements
 
-`ExpirationService.expirerEchus` (troisième étape de `OutboxScheduling.run`, entre la réconciliation et les
+`ExpirationService.expirerEchus` (étape de `OutboxScheduling.run` entre l'archivage des orphelins et les
 notifications) fait passer en `FAILED` les paiements `PENDING` **déjà transmis** (`providerReference` non
 nulle) créés depuis plus de `nexuspay.expiration.delay` (30 min). Pas de nouveau statut : `Payment.expire`
 passe par `complete` et renseigne `expiredAt` (migration `V7`, exposé dans `PaymentResponse`). Un paiement
@@ -166,7 +174,7 @@ Il est appelé aux **trois** endroits où un paiement devient final : `WebhookSe
 `WebhookService.reconcilier` et l'abandon dans `OutboxDispatcher.onFailure`. Un nouveau chemin vers un statut
 final doit l'appeler aussi, juste après `PaymentMetrics.termine`. Rien n'est créé sans marchand ni URL.
 
-`NotificationDispatcher` (troisième étape de `OutboxScheduling.run`) suit **exactement** le modèle de
+`NotificationDispatcher` (dernière étape de `OutboxScheduling.run`) suit **exactement** le modèle de
 `OutboxDispatcher` : réclamer / envoyer hors transaction / conclure, `UPDATE` conditionnels, bail et jeton de
 clôture, threads virtuels. Duplication assumée plutôt que généraliser l'outbox éprouvée. 8 tentatives sur
 environ 21 min, puis `FAILED` ; le statut du paiement n'est jamais touché.
@@ -470,6 +478,7 @@ port (sinon il passerait même si la configuration de production perdait la sép
 | `nexuspay_payments_awaiting_customer` | jauge | `provider` | `PaymentMetrics` ; transmis, en attente de validation du client (index `V4`) |
 | `nexuspay_webhook_inbox` | jauge | — | `WebhookInboxMetrics` ; webhooks en attente de leur référence |
 | `nexuspay_webhook_inbox_oldest_age_seconds` | jauge | — | `WebhookInboxMetrics` ; référence jamais apparue si elle grandit |
+| `nexuspay_webhook_orphans_total` | compteur | `provider` | `WebhookOrphans` ; webhook archivé sans paiement : **à investiguer** |
 | `nexuspay_payments_late_success_total` | compteur | `provider` | `LateSuccessRecorder` ; validé après expiration : **remboursement manuel**, doit rester à 0 |
 
 **Grafana** : `docker compose up -d` démarre Prometheus (qui lit `host.docker.internal:8081`) et Grafana
