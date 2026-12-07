@@ -198,10 +198,13 @@ public class AuthentificationTest {
         assertThat(n.secretNotification()).matches("whsec_[A-Za-z0-9_-]{43}");
         creer(MarchandsDeTest.bearer(n.cleApi()), UUID.randomUUID().toString(), "NOUVEAU").andExpect(status().isCreated());
 
-        Map<String, Object> ligne = jdbc.queryForMap("SELECT * FROM merchants WHERE id = ?", n.marchand().getId());
-        assertThat(ligne.get("api_key_hash")).isEqualTo(Hashing.sha256Hex(n.cleApi()));
-        assertThat(ligne.get("api_key_prefix")).isEqualTo(n.cleApi().substring(0, 11));
-        assertThat(ligne.values()).as("la clé n'est stockée en clair dans aucune colonne")
+        Map<String, Object> cle = jdbc.queryForMap("SELECT * FROM merchant_api_keys WHERE merchant_id = ?", n.marchand().getId());
+        assertThat(cle.get("key_hash")).isEqualTo(Hashing.sha256Hex(n.cleApi()));
+        assertThat(cle.get("key_prefix")).isEqualTo(n.cleApi().substring(0, 11));
+        assertThat(cle.get("expires_at")).as("valide sans limite").isNull();
+        Map<String, Object> marchand = jdbc.queryForMap("SELECT * FROM merchants WHERE id = ?", n.marchand().getId());
+        assertThat(java.util.stream.Stream.concat(cle.values().stream(), marchand.values().stream()))
+                .as("la clé n'est stockée en clair dans aucune colonne")
                 .noneMatch(v -> v != null && v.toString().contains(n.cleApi()));
     }
 
@@ -306,7 +309,7 @@ public class AuthentificationTest {
                 .startsWith("MERCHANT_API_KEY_RENEWED")
                 .contains(ancienne.substring(0, 11), nouvelle.substring(0, 11))
                 .as("jamais une clé complète dans l'audit").doesNotContain(ancienne, nouvelle);
-        assertThat(jdbc.queryForObject("select count(*) from merchants where api_key_hash = ?", Long.class,
+        assertThat(jdbc.queryForObject("select count(*) from merchant_api_keys where key_hash = ?", Long.class,
                 Hashing.sha256Hex(nouvelle))).as("seule l'empreinte est en base").isEqualTo(1);
     }
 
