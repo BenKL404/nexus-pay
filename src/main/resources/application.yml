@@ -19,9 +19,13 @@ spring:
 
 nexuspay:
   webhooks:
-    # À fournir par variables d'environnement en production.
+    # À fournir par variables d'environnement en production : les valeurs ci-dessous sont publiques et
+    # refusées au démarrage, sauf avec allow-dev-secrets (NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true), réservé
+    # au développement local. 32 caractères au moins (openssl rand -hex 32).
     tmoney-secret: ${TMONEY_WEBHOOK_SECRET:dev-tmoney-secret}
     flooz-secret: ${FLOOZ_WEBHOOK_SECRET:dev-flooz-secret}
+    # Corps plus grand : 413 sans lecture complète ni calcul de signature (route ouverte à tous).
+    max-body-size: 16KB
   # Webhooks mis de côté faute de paiement : archivés comme orphelins après ce délai (voir WebhookOrphans).
   # Doit dépasser la fenêtre de reprise de l'outbox (vérifié au démarrage).
   webhook-inbox:
