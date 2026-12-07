@@ -992,7 +992,7 @@ docker compose up -d postgres     # base de données
 SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run   # API sur http://localhost:8080
 ```
 
-Le profil `dev` autorise les secrets de développement des opérateurs, publics (sans lui, l'application refuse de démarrer), et les URL de notification en `http` vers votre poste. Il n'a sa place que sur votre poste.
+Le profil `dev` fournit le mot de passe de la base de `docker-compose.yml`, autorise les secrets de développement des opérateurs (publics : sans le profil, l'application refuse de démarrer) et les URL de notification en `http` vers votre poste. Il n'a sa place que sur votre poste.
 
 Si le port 5432 est déjà pris sur votre machine : `NEXUSPAY_DB_PORT=5436 docker compose up -d postgres` (ou un autre port libre), puis lancez l'application avec en plus `DB_URL=jdbc:postgresql://localhost:5436/nexuspay`.
 
@@ -1000,10 +1000,10 @@ Créez ensuite un compte de test, qui vous donne une clé d'API :
 
 ```bash
 ./mvnw -q package -DskipTests
-java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique de test"
+SPRING_PROFILES_ACTIVE=dev java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique de test"
 ```
 
-Pour recevoir les notifications sur l'un des récepteurs d'exemple du [§ 8](#8-recevoir-les-notifications), ajoutez son URL et le profil `dev` : `SPRING_PROFILES_ACTIVE=dev java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique de test" --url-notification=http://127.0.0.1:8090/notifications`.
+Pour recevoir les notifications sur l'un des récepteurs d'exemple du [§ 8](#8-recevoir-les-notifications), ajoutez son URL : `--url-notification=http://127.0.0.1:8090/notifications`.
 
 ```
 Marchand créé : Ma boutique de test

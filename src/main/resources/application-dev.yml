@@ -1,5 +1,12 @@
 # Profil de développement local : SPRING_PROFILES_ACTIVE=dev. Jamais en production.
+spring:
+  datasource:
+    # Celui de docker-compose.yml : public, refusé hors de ce profil (voir MotDePasseBaseVerification).
+    password: ${DB_PASSWORD:nexuspay}
+
 nexuspay:
+  database:
+    allow-dev-password: true
   webhooks:
     # Accepte les secrets de webhook de application.yml, publics (voir WebhookProperties).
     allow-dev-secrets: true
