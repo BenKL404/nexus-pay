@@ -272,6 +272,91 @@ public class NotificationTest {
                 .containsExactly("/notifications", "/nouvelle-adresse");
     }
 
+    /** Signatures reçues par le marchand pour cet événement, à sa dernière réception. */
+    private static List<String> signaturesRecues(String evenement) {
+        return List.of(MARCHAND.recuesPour(evenement).getLast().entete("X-NexusPay-Signature").split(","));
+    }
+
+    private static String signatureAttendue(String secret, FauxOperateur.Requete recue) {
+        return NotificationSender.signature(secret, Long.parseLong(recue.entete("X-NexusPay-Timestamp")), recue.corps());
+    }
+
+    /**
+     * Renouvellement du secret avec transition : la notification déjà en attente de reprise part avec deux
+     * signatures (nouveau secret d'abord, puis l'ancien) ; à la fin de la transition, seulement le nouveau.
+     */
+    @Test
+    void pendantLaTransitionLaNotificationPorteLesDeuxSignaturesPuisSeulementLaNouvelle() {
+        Contexte c = paiementTransmis(true);
+        webhookOperateur(c.reference(), PaymentStatus.SUCCESS);
+        MerchantNotification n = notification(c.paiement());
+        String evenement = n.getId().toString();
+        MARCHAND.pour(evenement, FauxOperateur.repond(503, ""));
+        assertThat(passage(n.getId())).singleElement().isInstanceOf(Outcome.RetryScheduled.class);
+        assertThat(signaturesRecues(evenement)).as("avant le renouvellement").hasSize(1);
+
+        String nouveau = merchantService.renouvelerSecret(c.marchand(), Duration.ofDays(7)).secret();
+        HORLOGE.avance(properties.backoff(1));
+        assertThat(passage(n.getId())).singleElement().isInstanceOf(Outcome.RetryScheduled.class);
+
+        FauxOperateur.Requete recue = MARCHAND.recuesPour(evenement).getLast();
+        assertThat(signaturesRecues(evenement)).containsExactly(signatureAttendue(nouveau, recue),
+                signatureAttendue(c.secret(), recue));
+
+        HORLOGE.avance(Duration.ofDays(7));
+        MARCHAND.pour(evenement, FauxOperateur.repond(204, ""));
+        assertThat(passage(n.getId())).singleElement().isInstanceOf(Outcome.Delivered.class);
+        recue = MARCHAND.recuesPour(evenement).getLast();
+        assertThat(signaturesRecues(evenement)).as("transition terminée").containsExactly(signatureAttendue(nouveau, recue));
+    }
+
+    @Test
+    void sansTransitionLAncienSecretNeSignePlusRien() {
+        Contexte c = paiementTransmis(true);
+        String nouveau = merchantService.renouvelerSecret(c.marchand(), Duration.ZERO).secret();
+        webhookOperateur(c.reference(), PaymentStatus.SUCCESS);
+        MerchantNotification n = notification(c.paiement());
+        String evenement = n.getId().toString();
+        MARCHAND.pour(evenement, FauxOperateur.repond(204, ""));
+
+        assertThat(passage(n.getId())).singleElement().isInstanceOf(Outcome.Delivered.class);
+        assertThat(signaturesRecues(evenement)).containsExactly(signatureAttendue(nouveau, MARCHAND.recuesPour(evenement).getLast()));
+    }
+
+    /** Deux renouvellements de suite : seuls les deux derniers secrets signent, jamais trois. */
+    @Test
+    void unSecondRenouvellementRemplaceLeSecretEnTransition() {
+        Contexte c = paiementTransmis(true);
+        String deuxieme = merchantService.renouvelerSecret(c.marchand(), Duration.ofDays(7)).secret();
+        String troisieme = merchantService.renouvelerSecret(c.marchand(), Duration.ofDays(1)).secret();
+        webhookOperateur(c.reference(), PaymentStatus.SUCCESS);
+        MerchantNotification n = notification(c.paiement());
+        String evenement = n.getId().toString();
+        MARCHAND.pour(evenement, FauxOperateur.repond(204, ""));
+        passage(n.getId());
+
+        FauxOperateur.Requete recue = MARCHAND.recuesPour(evenement).getLast();
+        assertThat(signaturesRecues(evenement)).containsExactly(signatureAttendue(troisieme, recue),
+                signatureAttendue(deuxieme, recue));
+    }
+
+    @Test
+    void uneTransitionInvalideEstRefuseeEtLAuditNeContientAucunSecret() {
+        Contexte c = paiementTransmis(true);
+        assertThatThrownBy(() -> merchantService.renouvelerSecret(c.marchand(), Duration.ofDays(31)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("30 jours");
+        assertThatThrownBy(() -> merchantService.renouvelerSecret(c.marchand(), Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        String nouveau = merchantService.renouvelerSecret(c.marchand(), Duration.ofDays(2)).secret();
+        List<String> audit = auditEvents.findAll().stream()
+                .filter(e -> "MERCHANT_NOTIFICATION_SECRET_RENEWED".equals(e.getAction())
+                        && e.getDetails().startsWith("merchant=" + c.marchand()))
+                .map(AuditEvent::getDetails).toList();
+        assertThat(audit).singleElement().asString().contains("signe aussi jusqu'au")
+                .doesNotContain(nouveau, c.secret(), "whsec_");
+    }
+
     @Test
     void uneSignatureFausseOuUnCorpsModifieNeSeVerifientPas() {
         String corps = "{\"id\":\"e1\"}";

@@ -144,6 +144,34 @@ public class MerchantService {
         return new NouvelleCle(m, cle, anciennes, fin);
     }
 
+    /** Plus longue période pendant laquelle l'ancien et le nouveau secret de notification signent ensemble. */
+    public static final java.time.Duration TRANSITION_SECRET_MAX = java.time.Duration.ofDays(30);
+
+    /** Nouveau secret, affiché une seule fois, et date jusqu'à laquelle l'ancien signe encore ({@code null} : plus du tout). */
+    public record NouveauSecret(Merchant marchand, String secret, java.time.Instant finAncien) {
+    }
+
+    /**
+     * Remplace le secret de notification. Pendant {@code transition}, chaque notification porte deux signatures
+     * ({@code v1=<nouveau>,v1=<ancien>}) : le marchand met son secret à jour quand il veut dans cette période,
+     * sans refuser une seule notification. {@code Duration.ZERO} : l'ancien secret ne signe plus rien (fuite).
+     * S'applique aussi aux notifications en attente de reprise : le secret est relu à chaque envoi.
+     */
+    @Transactional
+    public NouveauSecret renouvelerSecret(UUID merchantId, java.time.Duration transition) {
+        if (transition == null || transition.isNegative() || transition.compareTo(TRANSITION_SECRET_MAX) > 0) {
+            throw new IllegalArgumentException("La période de transition doit être comprise entre 0 et "
+                    + TRANSITION_SECRET_MAX.toDays() + " jours : " + transition);
+        }
+        Merchant m = trouver(merchantId);
+        java.time.Instant fin = transition.isZero() ? null : clock.instant().plus(transition);
+        String secret = PREFIXE_SECRET + aleatoire();
+        m.remplacerSecret(secret, fin);
+        audit.record("MERCHANT_NOTIFICATION_SECRET_RENEWED", null, "merchant=" + merchantId
+                + (fin == null ? " ancien secret abandonné aussitôt" : " ancien secret signe aussi jusqu'au " + fin));
+        return new NouveauSecret(m, secret, fin);
+    }
+
     private Merchant trouver(UUID merchantId) {
         return merchants.findById(merchantId)
                 .orElseThrow(() -> new IllegalArgumentException("Aucun marchand avec l'identifiant " + merchantId + "."));

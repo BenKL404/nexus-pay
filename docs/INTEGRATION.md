@@ -526,10 +526,23 @@ N'importe qui peut envoyer une requête à votre URL. **Avant de livrer une comm
 
 1. Lisez le corps **en octets bruts**, avant tout décodage JSON : la signature porte sur ces octets exacts.
 2. Calculez `HMAC-SHA256(secret de notification, horodatage + "." + corps)` en hexadécimal, et préfixez-le de `v1=`.
-3. Comparez-le à `X-NexusPay-Signature` **en temps constant** (`hmac.compare_digest`, `crypto.timingSafeEqual`…), jamais avec `==`.
+3. `X-NexusPay-Signature` peut contenir **plusieurs signatures séparées par des virgules** (pendant le renouvellement de votre secret, voir ci-dessous). Acceptez la notification si **l'une d'elles** est égale à la vôtre. Comparez chacune **en temps constant** (`hmac.compare_digest`, `crypto.timingSafeEqual`…), jamais avec `==`, et **ne comparez jamais l'en-tête entier** : votre vérification échouerait pendant un renouvellement.
 4. Refusez une notification dont l'horodatage a plus de **5 minutes** d'écart avec votre horloge : sinon, une notification interceptée pourrait être rejouée plus tard.
 
 Si la vérification échoue, répondez `401` et ne faites rien.
+
+### Renouveler votre secret
+
+Demandez un nouveau secret à l'équipe Nexus Pay, par exemple s'il a fuité ou à intervalle régulier. Deux possibilités :
+
+- **avec une période de transition** (30 jours au plus) : jusqu'à la date indiquée par l'équipe, chaque notification porte **deux** signatures, avec le nouveau secret puis avec l'ancien :
+
+  ```
+  X-NexusPay-Signature: v1=<signature avec le nouveau secret>,v1=<signature avec l'ancien secret>
+  ```
+
+  Remplacez le secret dans votre configuration quand vous voulez pendant cette période : avant comme après le remplacement, l'une des deux signatures correspond. Ensuite, seul le nouveau secret signe ;
+- **sans transition** (fuite) : seul le nouveau secret signe, dès le renouvellement. Les notifications que vous refusez entre-temps sont renvoyées automatiquement ; elles seront acceptées une fois le nouveau secret configuré.
 
 ### Répondre
 
@@ -555,9 +568,10 @@ TOLERANCE_SECONDES = 300          # refuser une notification signée il y a plus
 deja_traites = set()              # en production : une table en base, pas la mémoire
 
 
-def signature_valide(horodatage: str, corps: bytes, signature: str) -> bool:
+def signature_valide(horodatage: str, corps: bytes, en_tete: str) -> bool:
     attendue = "v1=" + hmac.new(SECRET, horodatage.encode() + b"." + corps, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(attendue, signature)   # comparaison en temps constant
+    # Plusieurs signatures possibles pendant un renouvellement du secret : une seule doit correspondre.
+    return any(hmac.compare_digest(attendue, s.strip()) for s in en_tete.split(","))   # temps constant
 
 
 class Notifications(BaseHTTPRequestHandler):
@@ -596,12 +610,14 @@ const SECRET = process.env.NEXUSPAY_NOTIFICATION_SECRET;
 const TOLERANCE_SECONDES = 300;       // refuser une notification signée il y a plus de 5 minutes
 const dejaTraites = new Set();        // en production : une table en base, pas la mémoire
 
-function signatureValide(horodatage, corps, signature) {
-  const attendue = "v1=" + crypto.createHmac("sha256", SECRET)
-    .update(horodatage + ".").update(corps).digest("hex");
-  const a = Buffer.from(attendue);
-  const b = Buffer.from(signature || "");
-  return a.length === b.length && crypto.timingSafeEqual(a, b);   // comparaison en temps constant
+function signatureValide(horodatage, corps, enTete) {
+  const attendue = Buffer.from("v1=" + crypto.createHmac("sha256", SECRET)
+    .update(horodatage + ".").update(corps).digest("hex"));
+  // Plusieurs signatures possibles pendant un renouvellement du secret : une seule doit correspondre.
+  return (enTete || "").split(",").some((s) => {
+    const b = Buffer.from(s.trim());
+    return b.length === attendue.length && crypto.timingSafeEqual(attendue, b);   // temps constant
+  });
 }
 
 http.createServer((req, res) => {

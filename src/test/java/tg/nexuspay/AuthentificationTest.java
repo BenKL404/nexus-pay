@@ -314,6 +314,22 @@ public class AuthentificationTest {
     }
 
     @Test
+    void laCommandeRenouvelleLeSecretEtLAfficheUneSeuleFois() {
+        MerchantService.NouveauMarchand n = merchantService.creer("Boutique Sena", "https://sena.example/n");
+
+        String affiche = commande("--renouveler-secret=" + n.marchand().getId(), "--recouvrement=P3D");
+
+        Matcher m = Pattern.compile("nouveau secret\\s+: (whsec_\\S+)").matcher(affiche);
+        assertThat(m.find()).as("nouveau secret affiché").isTrue();
+        assertThat(m.group(1)).isNotEqualTo(n.secretNotification());
+        assertThat(affiche).contains("signe aussi chaque notification jusqu'au").doesNotContain(n.secretNotification());
+        assertThat(jdbc.queryForObject("select notification_secret from merchants where id = ?", String.class,
+                n.marchand().getId())).isEqualTo(m.group(1));
+        assertThatThrownBy(() -> commande("--renouveler-secret=" + n.marchand().getId(), "--recouvrement=3j"))
+                .hasMessageContaining("ISO 8601");
+    }
+
+    @Test
     void desactiverPuisReactiverUnCompte() throws Exception {
         MerchantService.NouveauMarchand n = merchantService.creer("Boutique Abla", null);
         UUID id = n.marchand().getId();
