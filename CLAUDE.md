@@ -166,6 +166,35 @@ Tests : [ExpirationTest](src/test/java/tg/nexuspay/ExpirationTest.java) (et sa v
 courses sont **forcées** par `CountDownLatch` (une transaction suspendue pendant que l'autre valide) : une
 course libre ne prouvait rien, l'expirateur traitant d'abord les paiements plus anciens des autres tests.
 
+### Rapprochement avec les relevés des opérateurs (issue #7, en préparation)
+
+Package `reconciliation/`, migration `V12`. **Aucune source de relevés n'existe en production** : le format des
+relevés T-Money et Flooz est inconnu (pas de sandbox). Brancher un opérateur = écrire un `@Component` qui
+implémente `ReleveOperateur` (`code()`, `lignes(jour)`, levée de `ReleveIndisponible` si le relevé n'est pas
+publié) ; `RelevesOperateurs` l'indexe et refuse deux sources pour le même opérateur. Puis activer
+`nexuspay.reconciliation.scheduling-enabled` (faux par défaut, forcé à faux en mode commande).
+
+- `Rapprocheur.comparer` : comparaison pure, testée seule (`RapprocheurTest`). Écarts : `ABSENT_CHEZ_NOUS`,
+  `ABSENT_CHEZ_OPERATEUR`, `STATUT_DIFFERENT`, `MONTANT_DIFFERENT`, `DOUBLON_RELEVE`. **Passage de minuit** : nos
+  paiements du jour J sont cherchés dans les relevés de J **et J+1** ; les lignes du relevé de J sont cherchées parmi
+  tous nos paiements, toutes dates confondues. Jour civil de Lomé (UTC+0).
+- `RapprochementService.rapprocher(operateur, jour)` : relevés lus **hors transaction** ; ligne
+  `reconciliation_runs (provider, run_day)` créée dans une **transaction séparée** (violation de clé rattrapée : piège
+  PostgreSQL) ; puis une transaction qui **verrouille** cette ligne (`SELECT … FOR UPDATE`), remplace les écarts du
+  jour (`DELETE` + `INSERT`), met à jour la ligne et écrit l'audit `RECONCILIATION_RUN`. Rejouable, jamais d'écarts
+  doublés entre exécutions simultanées. Relevé de J ou J+1 indisponible : statut `RELEVE_INDISPONIBLE`, **écarts
+  précédents conservés**. Exception : `ECHEC`.
+- **Aucune correction automatique** de statut : un écart s'examine à la main.
+- `RapprochementScheduling` (cron `nexuspay.reconciliation.cron`, 4 h 30 à Lomé) rapproche J-2 pour chaque
+  opérateur. Un jour manqué se rejoue par `--rapprocher=AAAA-MM-JJ [--operateur=TMONEY]` (`RapprochementCommand`,
+  option listée dans `MerchantAdminCommand.COMMANDES`, que `MerchantAdminCommand` laisse passer).
+- Jauge `nexuspay_reconciliation_discrepancies{type}` : écarts des 7 derniers jours (pas encore de suivi du
+  traitement d'un écart). Colonne nommée `run_day` et non `day`, mot réservé de H2.
+
+Tests : `RapprochementTest` (faux relevé T-Money programmable, importé par `@Import` pour que la sous-classe
+PostgreSQL le voie ; Flooz sans source) et `RapprochementPostgresTest`. Sabotages vérifiés : sans `FOR UPDATE`,
+sans `DELETE`, sans relevé de J+1, sans rattrapage de la violation de clé.
+
 ### Notifications aux marchands
 
 Quand un paiement devient `SUCCESS` ou `FAILED`, `NotificationService.paiementTermine` écrit une
@@ -502,6 +531,7 @@ port (sinon il passerait même si la configuration de production perdait la sép
 | `nexuspay_webhook_inbox_oldest_age_seconds` | jauge | — | `WebhookInboxMetrics` ; référence jamais apparue si elle grandit |
 | `nexuspay_webhook_orphans_total` | compteur | `provider` | `WebhookOrphans` ; webhook archivé sans paiement : **à investiguer** |
 | `nexuspay_payments_late_success_total` | compteur | `provider` | `LateSuccessRecorder` ; validé après expiration : **remboursement manuel**, doit rester à 0 |
+| `nexuspay_reconciliation_discrepancies` | jauge | `type` | `RapprochementMetrics` ; écarts de rapprochement des 7 derniers jours, à examiner |
 
 **Grafana** : `docker compose up -d` démarre Prometheus (qui lit `host.docker.internal:8081`) et Grafana
 (`http://localhost:3000`, consultation sans compte, admin/admin). Le tableau de bord est **provisionné**

@@ -4772,6 +4772,69 @@
           "legendFormat": "âge (min)"
         }
       ]
+    },
+    {
+      "type": "stat",
+      "title": "Écarts de rapprochement (7 derniers jours)",
+      "description": "Écarts entre nos paiements et les relevés des opérateurs (table reconciliation_discrepancies, audit RECONCILIATION_RUN). Aucun statut n'est corrigé automatiquement : chaque écart s'examine à la main. Reste vide tant qu'aucune source de relevés n'est branchée (format opérateur inconnu).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 133,
+        "w": 24,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (type) (nexuspay_reconciliation_discrepancies)",
+          "legendFormat": "{{type}}"
+        }
+      ],
+      "id": 71
     }
   ]
 }

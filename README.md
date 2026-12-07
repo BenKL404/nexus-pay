@@ -129,7 +129,7 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 - [x] Notifications au marchand (appel signé vers son URL, avec reprise automatique)
 - [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
 - [x] Expiration des paiements restés `PENDING` (30 min, configurable) : `FAILED` avec `expiredAt`
-- [ ] Rapprochement quotidien avec les relevés des opérateurs
+- [~] Rapprochement quotidien avec les relevés des opérateurs : comparaison, écarts, exécution rejouable, commande `--rapprocher=AAAA-MM-JJ` et jauge Grafana prêts. Lecture des relevés à écrire quand leur format sera connu ; tâche quotidienne désactivée d'ici là
 - [~] Clients HTTP T-Money / Flooz : client générique prêt (délais, annulation, classement des erreurs, clé d'idempotence), activable par `TMONEY_MODE=http` / `FLOOZ_MODE=http`. Format des messages à adapter à la documentation sandbox, pas encore disponible
 - [x] Tests d'intégration PostgreSQL avec Testcontainers
 - [x] Supervision : métriques Prometheus sur un port dédié (8081) et tableau de bord Grafana provisionné

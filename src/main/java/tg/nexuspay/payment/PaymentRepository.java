@@ -10,6 +10,15 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     Optional<Payment> findByProviderReference(String providerReference);
 
+    /** Paiements transmis à cet opérateur (référence connue) et créés dans [{@code debut}, {@code fin}) : rapprochement. */
+    @Query("""
+            select p from Payment p
+             where p.provider = :provider
+               and p.providerReference is not null
+               and p.createdAt >= :debut and p.createdAt < :fin
+            """)
+    java.util.List<Payment> findTransmisEntre(ProviderCode provider, java.time.Instant debut, java.time.Instant fin);
+
     /** Paiements d'un marchand portant sa référence de commande, du plus récent au plus ancien (index {@code V8}). */
     java.util.List<Payment> findByMerchantIdAndMerchantReferenceOrderByCreatedAtDesc(
             UUID merchantId, String merchantReference, org.springframework.data.domain.Limit limit);

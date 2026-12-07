@@ -17,6 +17,7 @@ import tg.nexuspay.merchant.MerchantService;
  *   java -jar nexus-pay.jar --renouveler-secret=&lt;id du marchand&gt; [--recouvrement=P7D]
  *   java -jar nexus-pay.jar --desactiver-marchand=&lt;id du marchand&gt;
  *   java -jar nexus-pay.jar --reactiver-marchand=&lt;id du marchand&gt;
+ *   java -jar nexus-pay.jar --rapprocher=AAAA-MM-JJ [--operateur=TMONEY]   (voir RapprochementCommand)
  * </pre>
  * La création affiche la clé d'API et le secret de notification. <b>Ils ne seront plus jamais affichés</b> :
  * seule l'empreinte de la clé est conservée. Sans l'une de ces options, ce composant ne fait rien.
@@ -34,9 +35,11 @@ public class MerchantAdminCommand implements ApplicationRunner {
     static final String OPTION_RECOUVREMENT = "recouvrement";
     static final String OPTION_DESACTIVER = "desactiver-marchand";
     static final String OPTION_REACTIVER = "reactiver-marchand";
+    /** Traitée par {@link RapprochementCommand} ; listée ici pour le mode commande et la règle « une seule à la fois ». */
+    static final String OPTION_RAPPROCHER = "rapprocher";
     static final java.util.List<String> COMMANDES = java.util.List.of(
             OPTION, OPTION_CHANGER_URL, OPTION_RENOUVELER_CLE, OPTION_RENOUVELER_SECRET, OPTION_DESACTIVER,
-            OPTION_REACTIVER);
+            OPTION_REACTIVER, OPTION_RAPPROCHER);
 
     private final MerchantService merchants;
     private final PrintStream sortie;
@@ -71,6 +74,7 @@ public class MerchantAdminCommand implements ApplicationRunner {
             case OPTION_RENOUVELER_SECRET -> renouvelerSecret(args);
             case OPTION_DESACTIVER -> activer(args, OPTION_DESACTIVER, false);
             case OPTION_REACTIVER -> activer(args, OPTION_REACTIVER, true);
+            case OPTION_RAPPROCHER -> { } // RapprochementCommand
             default -> creer(args);
         }
     }
