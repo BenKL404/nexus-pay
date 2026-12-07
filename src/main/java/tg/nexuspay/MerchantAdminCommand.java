@@ -14,6 +14,7 @@ import tg.nexuspay.merchant.MerchantService;
  *   java -jar nexus-pay.jar --creer-marchand="Boutique Kofi" [--url-notification=https://…]
  *   java -jar nexus-pay.jar --changer-url-notification=&lt;id du marchand&gt; --url-notification=https://…
  *   java -jar nexus-pay.jar --renouveler-cle=&lt;id du marchand&gt; [--recouvrement=P7D]
+ *   java -jar nexus-pay.jar --renouveler-secret=&lt;id du marchand&gt; [--recouvrement=P7D]
  *   java -jar nexus-pay.jar --desactiver-marchand=&lt;id du marchand&gt;
  *   java -jar nexus-pay.jar --reactiver-marchand=&lt;id du marchand&gt;
  * </pre>
@@ -29,11 +30,13 @@ public class MerchantAdminCommand implements ApplicationRunner {
 
     /** Options qui font démarrer l'application en mode commande (voir {@code NexusPayApplication.main}). */
     static final String OPTION_RENOUVELER_CLE = "renouveler-cle";
+    static final String OPTION_RENOUVELER_SECRET = "renouveler-secret";
     static final String OPTION_RECOUVREMENT = "recouvrement";
     static final String OPTION_DESACTIVER = "desactiver-marchand";
     static final String OPTION_REACTIVER = "reactiver-marchand";
     static final java.util.List<String> COMMANDES = java.util.List.of(
-            OPTION, OPTION_CHANGER_URL, OPTION_RENOUVELER_CLE, OPTION_DESACTIVER, OPTION_REACTIVER);
+            OPTION, OPTION_CHANGER_URL, OPTION_RENOUVELER_CLE, OPTION_RENOUVELER_SECRET, OPTION_DESACTIVER,
+            OPTION_REACTIVER);
 
     private final MerchantService merchants;
     private final PrintStream sortie;
@@ -65,6 +68,7 @@ public class MerchantAdminCommand implements ApplicationRunner {
         switch (demandees.getFirst()) {
             case OPTION_CHANGER_URL -> changerUrl(args);
             case OPTION_RENOUVELER_CLE -> renouvelerCle(args);
+            case OPTION_RENOUVELER_SECRET -> renouvelerSecret(args);
             case OPTION_DESACTIVER -> activer(args, OPTION_DESACTIVER, false);
             case OPTION_REACTIVER -> activer(args, OPTION_REACTIVER, true);
             default -> creer(args);
@@ -72,16 +76,7 @@ public class MerchantAdminCommand implements ApplicationRunner {
     }
 
     private void renouvelerCle(ApplicationArguments args) {
-        java.time.Duration recouvrement = java.time.Duration.ZERO;
-        if (args.containsOption(OPTION_RECOUVREMENT)) {
-            String valeur = premiere(args, OPTION_RECOUVREMENT);
-            try {
-                recouvrement = java.time.Duration.parse(valeur);
-            } catch (java.time.format.DateTimeParseException e) {
-                throw new IllegalArgumentException("--" + OPTION_RECOUVREMENT + " attend une durée ISO 8601, par exemple"
-                        + " PT24H ou P7D : " + valeur);
-            }
-        }
+        java.time.Duration recouvrement = recouvrement(args);
         MerchantService.NouvelleCle n = merchants.renouvelerCle(identifiant(args, OPTION_RENOUVELER_CLE), recouvrement);
         // Sur la sortie standard, jamais dans les journaux (voir la création).
         sortie.println();
@@ -97,6 +92,34 @@ public class MerchantAdminCommand implements ApplicationRunner {
         sortie.println();
         sortie.println("Transmettez la nouvelle clé au marchand par un canal sûr. Elle ne sera plus jamais affichée.");
         sortie.println();
+    }
+
+    private void renouvelerSecret(ApplicationArguments args) {
+        MerchantService.NouveauSecret n = merchants.renouvelerSecret(identifiant(args, OPTION_RENOUVELER_SECRET),
+                recouvrement(args));
+        sortie.println();
+        sortie.println("Secret de notification renouvelé pour " + n.marchand().getName() + " (" + n.marchand().getId() + ") :");
+        sortie.println("  nouveau secret        : " + n.secret());
+        sortie.println("  ancien secret         : " + (n.finAncien() == null
+                ? "ne signe plus aucune notification"
+                : "signe aussi chaque notification jusqu'au " + n.finAncien() + " (UTC)"));
+        sortie.println();
+        sortie.println("Transmettez le nouveau secret au marchand par un canal sûr. Il ne sera plus jamais affiché.");
+        sortie.println();
+    }
+
+    /** Durée ISO 8601 de {@code --recouvrement}, zéro si l'option est absente. */
+    private static java.time.Duration recouvrement(ApplicationArguments args) {
+        if (!args.containsOption(OPTION_RECOUVREMENT)) {
+            return java.time.Duration.ZERO;
+        }
+        String valeur = premiere(args, OPTION_RECOUVREMENT);
+        try {
+            return java.time.Duration.parse(valeur);
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new IllegalArgumentException("--" + OPTION_RECOUVREMENT + " attend une durée ISO 8601, par exemple"
+                    + " PT24H ou P7D : " + valeur);
+        }
     }
 
     private void activer(ApplicationArguments args, String option, boolean actif) {

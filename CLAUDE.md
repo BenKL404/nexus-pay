@@ -182,11 +182,21 @@ environ 21 min, puis `FAILED` ; le statut du paiement n'est jamais touché.
 Contrat avec le marchand, à ne pas changer sans mettre à jour le guide : corps figé en base (mêmes octets à
 chaque tentative) ; en-têtes `X-NexusPay-Event-Id` = `Idempotency-Key` = id de la notification, identique à
 chaque tentative ; `X-NexusPay-Signature: v1=<hex HMAC-SHA256(secret, horodatage + "." + corps)>` avec
-`X-NexusPay-Timestamp` en secondes Unix ; **HTTP/1.1 imposé** (sans cela, le client Java envoie
+`X-NexusPay-Timestamp` en secondes Unix (pendant un renouvellement du secret : **deux** signatures,
+`v1=<nouveau>,v1=<ancien>`, le marchand accepte si l'une correspond) ; **HTTP/1.1 imposé** (sans cela, le client Java envoie
 `Upgrade: h2c` sur `http://`, constaté en capture) ; redirections non suivies ; délai global + `cancel(true)`.
 `NotificationProperties` refuse au démarrage un `deadline` ≥ `lease` (contrôle dans le constructeur du record).
-L'URL et le secret sont relus à chaque envoi : un changement d'URL vaut aussi pour les notifications en attente
-(vérifié par `NotificationTest`). Pas encore de renouvellement du secret (issue #10).
+L'URL et le secret sont relus à chaque envoi : un changement d'URL ou de secret vaut aussi pour les notifications
+en attente (vérifié par `NotificationTest`).
+
+**Renouvellement du secret** (`--renouveler-secret=<id> [--recouvrement=P7D]`, 30 jours au plus) : le secret
+courant passe dans `previous_notification_secret` (migration `V11`) jusqu'à `previous_secret_expires_at` ;
+`Merchant.secretsDeSignature` renvoie le nouveau puis l'ancien tant que la transition court (borne exclue), et
+`NotificationSender.signatures` les joint par des virgules. Deux secrets au plus : un second renouvellement
+remplace celui en transition. Sans transition, l'ancien ne signe plus rien ; le marchand refuse (401) et la
+reprise automatique livre une fois son secret à jour. Les récepteurs du guide acceptent une **liste** de
+signatures : ils ont été ré-exécutés tels quels contre l'application (transition avec l'ancien secret, puis le
+nouveau, puis bascule sans transition).
 
 Tests : [NotificationTest](src/test/java/tg/nexuspay/NotificationTest.java) (et sa variante PostgreSQL) crée un
 marchand par test, pointant vers un `FauxOperateur` **statique fermé à l'arrêt de la JVM** — pas par un

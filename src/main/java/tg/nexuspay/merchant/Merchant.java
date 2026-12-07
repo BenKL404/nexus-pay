@@ -43,6 +43,13 @@ public class Merchant implements Persistable<UUID> {
     @Column(name = "notification_secret", nullable = false, length = 100)
     private String notificationSecret;
 
+    /** Secret précédent, encore utilisé pour une seconde signature jusqu'à {@code previousSecretExpiresAt}. */
+    @Column(name = "previous_notification_secret", length = 100)
+    private String previousNotificationSecret;
+
+    @Column(name = "previous_secret_expires_at")
+    private Instant previousSecretExpiresAt;
+
     @Column(nullable = false)
     private boolean active;
 
@@ -97,6 +104,28 @@ public class Merchant implements Persistable<UUID> {
     /** Nouvelle URL, déjà validée par {@code MerchantService}. Relue à chaque envoi : vaut aussi pour les notifications en attente. */
     void changerUrlNotification(String url) {
         this.notificationUrl = url;
+    }
+
+    /**
+     * Secrets avec lesquels signer une notification à {@code maintenant} : le secret courant, puis le précédent
+     * s'il est encore dans sa période de transition (borne exclue).
+     */
+    public java.util.List<String> secretsDeSignature(Instant maintenant) {
+        if (previousNotificationSecret != null && previousSecretExpiresAt != null
+                && previousSecretExpiresAt.isAfter(maintenant)) {
+            return java.util.List.of(notificationSecret, previousNotificationSecret);
+        }
+        return java.util.List.of(notificationSecret);
+    }
+
+    /**
+     * Le secret courant devient le précédent, accepté jusqu'à {@code finAncien} ; {@code null} : abandonné aussitôt.
+     * Un secret précédent encore en transition est remplacé : seuls deux secrets coexistent.
+     */
+    void remplacerSecret(String nouveau, Instant finAncien) {
+        this.previousNotificationSecret = finAncien == null ? null : this.notificationSecret;
+        this.previousSecretExpiresAt = finAncien;
+        this.notificationSecret = nouveau;
     }
 
     void activer(boolean actif) {

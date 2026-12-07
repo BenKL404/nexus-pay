@@ -55,6 +55,12 @@ java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --desactiver-marchand=<id du march
 java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --reactiver-marchand=<id du marchand>
 ```
 
+Renouveler le secret de notification (pendant la transition, chaque notification porte les deux signatures) :
+
+```bash
+java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --renouveler-secret=<id du marchand> [--recouvrement=P7D]
+```
+
 Changer l'URL de notification d'un compte (les notifications en attente suivent) :
 
 ```bash

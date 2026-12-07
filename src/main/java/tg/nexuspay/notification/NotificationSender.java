@@ -17,7 +17,9 @@ import tg.nexuspay.common.Hashing;
 /**
  * Envoie une notification à l'URL d'un marchand, signée avec son secret.
  * <p>
- * <b>Signature</b> : {@code X-NexusPay-Signature: v1=<hex HMAC-SHA256(secret, horodatage + "." + corps)>}.
+ * <b>Signature</b> : {@code X-NexusPay-Signature: v1=<hex HMAC-SHA256(secret, horodatage + "." + corps)>}. Pendant
+ * le renouvellement d'un secret, une signature par secret, séparées par des virgules, la plus récente d'abord :
+ * {@code v1=<nouveau>,v1=<ancien>}. Le marchand accepte la notification si <em>l'une</em> d'elles correspond.
  * L'horodatage ({@code X-NexusPay-Timestamp}, secondes Unix) est inclus dans ce qui est signé : une
  * notification interceptée ne peut pas être rejouée des heures plus tard, le marchand refusant un
  * horodatage trop ancien. Il ne peut pas non plus être modifié sans invalider la signature.
@@ -61,7 +63,12 @@ public class NotificationSender {
         return "v1=" + Hashing.hmacSha256Hex(secret, (horodatage + "." + corps).getBytes(StandardCharsets.UTF_8));
     }
 
-    public void envoyer(MerchantNotification notification, String url, String secret) {
+    /** Valeur de l'en-tête : une signature par secret, dans l'ordre donné, séparées par des virgules. */
+    public static String signatures(java.util.List<String> secrets, long horodatage, String corps) {
+        return String.join(",", secrets.stream().map(s -> signature(s, horodatage, corps)).toList());
+    }
+
+    public void envoyer(MerchantNotification notification, String url, java.util.List<String> secrets) {
         long horodatage = clock.instant().getEpochSecond();
         HttpRequest requete = HttpRequest.newBuilder(URI.create(url))
                 .header("Content-Type", "application/json")
@@ -72,7 +79,7 @@ public class NotificationSender {
                 // en-tête standard n'a rien de plus à faire.
                 .header("Idempotency-Key", notification.getId().toString())
                 .header("X-NexusPay-Timestamp", Long.toString(horodatage))
-                .header("X-NexusPay-Signature", signature(secret, horodatage, notification.getPayload()))
+                .header("X-NexusPay-Signature", signatures(secrets, horodatage, notification.getPayload()))
                 .POST(HttpRequest.BodyPublishers.ofString(notification.getPayload(), StandardCharsets.UTF_8))
                 .build();
 

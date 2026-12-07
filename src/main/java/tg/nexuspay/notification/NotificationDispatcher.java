@@ -65,7 +65,7 @@ public class NotificationDispatcher {
         }
     }
 
-    private record Claim(int attempt, MerchantNotification notification, String url, String secret) {
+    private record Claim(int attempt, MerchantNotification notification, String url, List<String> secrets) {
     }
 
     private final MerchantNotificationRepository notifications;
@@ -147,7 +147,7 @@ public class NotificationDispatcher {
                 }
                 MerchantNotification n = notifications.findById(id).orElseThrow();
                 Merchant m = merchants.findById(n.getMerchantId()).orElseThrow();
-                return new Claim(n.getAttempts(), n, m.getNotificationUrl(), m.getNotificationSecret());
+                return new Claim(n.getAttempts(), n, m.getNotificationUrl(), m.secretsDeSignature(now));
             });
             if (claim == null) {
                 return new Outcome.NotClaimed(id);
@@ -156,7 +156,7 @@ public class NotificationDispatcher {
                 if (claim.url() == null) {
                     throw new NotificationSender.EchecEnvoi("le marchand n'a plus d'URL de notification", null);
                 }
-                sender.envoyer(claim.notification(), claim.url(), claim.secret()); // HORS transaction
+                sender.envoyer(claim.notification(), claim.url(), claim.secrets()); // HORS transaction
             } catch (RuntimeException e) {
                 return tx.execute(s -> onFailure(claim, e));
             }
