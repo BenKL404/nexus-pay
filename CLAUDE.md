@@ -16,7 +16,7 @@ codes d'erreur) restent en anglais. Garder cette convention.
 ```bash
 docker compose up -d                        # PostgreSQL + Prometheus (:9090) + Grafana (:3000), sur 127.0.0.1
 NEXUSPAY_DB_PORT=5436 docker compose up -d  # si 5432 est pris : sur cette machine, 5432 à 5434 et 5440 le sont par d'autres projets
-DB_URL=jdbc:postgresql://localhost:5436/nexuspay NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true ./mvnw spring-boot:run   # API :8080, supervision :8081
+DB_URL=jdbc:postgresql://localhost:5436/nexuspay SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run   # API :8080, supervision :8081
 java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Nom"      # crée un compte, affiche sa clé
 ./mvnw verify                               # compilation + tous les tests (~30 s, dont PostgreSQL via Docker)
 ./mvnw test -Dtest=PaymentApiTest           # une classe de test
@@ -273,6 +273,19 @@ chaque tentative ; `X-NexusPay-Signature: v1=<hex HMAC-SHA256(secret, horodatage
 `NotificationProperties` refuse au démarrage un `deadline` ≥ `lease` (contrôle dans le constructeur du record).
 L'URL et le secret sont relus à chaque envoi : un changement d'URL ou de secret vaut aussi pour les notifications
 en attente (vérifié par `NotificationTest`).
+
+**Destinations (SSRF).** Une URL de notification vient de l'extérieur et la requête part de notre réseau :
+`merchant/UrlNotificationPolicy` n'accepte que `https` vers des adresses **publiques** (refus : boucle locale,
+`0.0.0.0`, réseaux privés, lien local dont les métadonnées cloud `169.254.169.254`, NAT des opérateurs
+`100.64/10`, `fc00::/7`, IPv4 cachée dans une IPv6, multidiffusion et plages réservées). Deux contrôles :
+**à l'enregistrement** (`MerchantService`, création et changement d'URL ; un hôte qui ne se résout pas encore
+est accepté) et **avant chaque envoi** (`NotificationSender.envoyer`, sur toutes les adresses résolues, avant
+toute connexion ; refus = tentative échouée). Les redirections non suivies empêchent le contournement par un
+`3xx`. Limite assumée : le client HTTP résout l'hôte une seconde fois ; le cache DNS de la JVM (30 s) réduit
+la fenêtre d'un DNS rebinding sans la fermer, le filtrage réseau sortant reste la vraie défense. Les messages de
+refus ne recopient jamais l'URL (elle peut porter un jeton). `nexuspay.notifications.allow-insecure-urls=true`
+lève tout cela (propriétés de test, profil `dev`) ; il n'est **pas** posé en mode commande, qui sert aussi à
+enregistrer les marchands de production. Tests : `UrlNotificationPolicyTest`, `NotificationDestinationTest`.
 
 **Renouvellement du secret** (`--renouveler-secret=<id> [--recouvrement=P7D]`, 30 jours au plus) : le secret
 courant passe dans `previous_notification_secret` (migration `V11`) jusqu'à `previous_secret_expires_at` ;
@@ -656,7 +669,8 @@ Les secrets de webhook ont des valeurs par défaut de développement dans `appli
 Ces valeurs étant publiques, quiconque les connaît forge un webhook `SUCCESS` (constaté sur l'application lancée
 avant correction). Le constructeur de `WebhookProperties` **refuse donc de démarrer** avec un secret absent, de
 développement ou de moins de 32 caractères, sauf `nexuspay.webhooks.allow-dev-secrets=true`
-(`NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true`) : posé dans les propriétés de test, dans les propriétés par défaut
-du mode commande (pas de serveur web, aucun webhook reçu) et à passer à la main en développement local. Un
+: posé dans les propriétés de test, dans les propriétés par défaut du mode commande (pas de serveur web, aucun
+webhook reçu) et dans le profil `dev` ([application-dev.yml](src/main/resources/application-dev.yml)), qui sert au
+développement local. Un
 secret absent est refusé même avec le drapeau. Les messages nomment la variable, jamais la valeur. Tests :
 `WebhookPropertiesTest`. Non traité : le mot de passe de base par défaut (`DB_PASSWORD`, `nexuspay`).

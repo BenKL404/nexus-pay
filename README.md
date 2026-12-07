@@ -33,13 +33,16 @@ Java 21 · Spring Boot 3.5 · Spring Data JPA · PostgreSQL 16 · Flyway · JUni
 
 ```bash
 docker compose up -d          # PostgreSQL, Prometheus (localhost:9090), Grafana (localhost:3000)
-NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true ./mvnw spring-boot:run   # API :8080, supervision :8081
+SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run   # API :8080, supervision :8081
 ./mvnw verify                 # tests : H2 en mémoire, plus PostgreSQL 16 via Docker (ignorés sans Docker)
 ```
 
 Si le port 5432 est déjà pris : `NEXUSPAY_DB_PORT=5436 docker compose up -d` (ou un autre port libre), puis lancer l'application avec `DB_URL=jdbc:postgresql://localhost:5436/nexuspay`.
 
-`NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true` autorise les secrets de webhook de développement, écrits dans `application.yml` et donc publics. Sans ce drapeau, l'application refuse de démarrer tant que `TMONEY_WEBHOOK_SECRET` et `FLOOZ_WEBHOOK_SECRET` ne sont pas définis (32 caractères au moins, par exemple `openssl rand -hex 32`). Ne jamais l'activer en production : avec ces secrets, n'importe qui peut forger un webhook `SUCCESS`.
+Le profil `dev` ([application-dev.yml](src/main/resources/application-dev.yml)) assouplit deux contrôles, **jamais en production** :
+
+- il autorise les secrets de webhook de développement, écrits dans `application.yml` et donc publics. Sans lui, l'application refuse de démarrer tant que `TMONEY_WEBHOOK_SECRET` et `FLOOZ_WEBHOOK_SECRET` ne sont pas définis (32 caractères au moins, par exemple `openssl rand -hex 32`) : avec les secrets publics, n'importe qui peut forger un webhook `SUCCESS` ;
+- il autorise les URL de notification en `http` ou vers une adresse interne (`127.0.0.1`…). Sans lui, seules les URL `https` vers une adresse publique sont acceptées, à l'enregistrement comme à chaque envoi : sinon une URL de notification pourrait viser un service interne.
 
 Créer un compte marchand (affiche sa clé d'API, une seule fois) :
 
@@ -47,6 +50,8 @@ Créer un compte marchand (affiche sa clé d'API, une seule fois) :
 ./mvnw -q package -DskipTests
 java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique" [--url-notification=https://…]
 ```
+
+Pour une URL de notification locale (`http://127.0.0.1:8090/…`), préfixer la commande par `SPRING_PROFILES_ACTIVE=dev`.
 
 Renouveler la clé d'API d'un compte (l'ancienne est refusée aussitôt, ou après une période de transition de
 30 jours au plus), le désactiver ou le réactiver :

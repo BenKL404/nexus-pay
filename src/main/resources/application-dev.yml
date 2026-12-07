@@ -1,0 +1,9 @@
+# Profil de développement local : SPRING_PROFILES_ACTIVE=dev. Jamais en production.
+nexuspay:
+  webhooks:
+    # Accepte les secrets de webhook de application.yml, publics (voir WebhookProperties).
+    allow-dev-secrets: true
+  notifications:
+    # Accepte les URL de notification en http et vers une adresse interne, comme les récepteurs d'exemple du
+    # guide sur 127.0.0.1 (voir UrlNotificationPolicy).
+    allow-insecure-urls: true

@@ -57,6 +57,9 @@ nexuspay:
     connect-timeout: PT2S
     deadline: PT10S
     lease: PT30S
+    # Vrai : accepte les URL en http et vers une adresse interne (profil dev, tests). Jamais en production :
+    # une URL de notification pourrait alors viser un service interne (voir UrlNotificationPolicy).
+    allow-insecure-urls: false
   # Opérateurs : "mock" (simulateur) tant que les accès sandbox ne sont pas disponibles.
   # En mode "http", base-url est obligatoire et deadline doit rester inférieur à outbox.lease.
   operators:

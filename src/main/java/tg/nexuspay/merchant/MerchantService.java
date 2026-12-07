@@ -49,8 +49,11 @@ public class MerchantService {
     private final MerchantApiKeyRepository cles;
     private final AuditService audit;
     private final Clock clock;
+    private final UrlNotificationPolicy urls;
 
-    public MerchantService(MerchantRepository merchants, MerchantApiKeyRepository cles, AuditService audit, Clock clock) {
+    public MerchantService(MerchantRepository merchants, MerchantApiKeyRepository cles, AuditService audit, Clock clock,
+                           UrlNotificationPolicy urls) {
+        this.urls = urls;
         this.merchants = merchants;
         this.cles = cles;
         this.audit = audit;
@@ -63,7 +66,7 @@ public class MerchantService {
             throw new IllegalArgumentException("Le nom du marchand doit faire de 1 à 100 caractères.");
         }
         if (urlNotification != null && !urlNotification.isBlank()) {
-            verifierUrl(urlNotification);
+            urls.verifierEnregistrement(urlNotification);
         } else {
             urlNotification = null;
         }
@@ -87,7 +90,7 @@ public class MerchantService {
         if (urlNotification == null || urlNotification.isBlank()) {
             throw new IllegalArgumentException("La nouvelle URL de notification est obligatoire.");
         }
-        URI nouvelle = verifierUrl(urlNotification);
+        URI nouvelle = urls.verifierEnregistrement(urlNotification);
         Merchant m = trouver(merchantId);
         String ancienHote = m.getNotificationUrl() == null ? "(aucune)" : URI.create(m.getNotificationUrl()).getHost();
         m.changerUrlNotification(urlNotification);
@@ -179,22 +182,6 @@ public class MerchantService {
 
     private static String prefixe(String cle) {
         return cle.substring(0, PREFIXE_CLE.length() + 8);
-    }
-
-    private static URI verifierUrl(String urlNotification) {
-        URI url;
-        try {
-            url = URI.create(urlNotification);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("L'URL de notification doit être une URL http(s) complète.");
-        }
-        if (!"https".equals(url.getScheme()) && !"http".equals(url.getScheme()) || url.getHost() == null) {
-            throw new IllegalArgumentException("L'URL de notification doit être une URL http(s) complète.");
-        }
-        if (urlNotification.length() > 500) {
-            throw new IllegalArgumentException("L'URL de notification ne doit pas dépasser 500 caractères.");
-        }
-        return url;
     }
 
     /** Marchand actif correspondant à une clé d'API présentée, si elle est valide. */
