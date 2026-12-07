@@ -108,6 +108,16 @@ public class Merchant implements Persistable<UUID> {
         this.notificationUrl = url;
     }
 
+    void activer(boolean actif) {
+        this.active = actif;
+    }
+
+    /** Remplace la clé d'API : l'ancienne cesse de fonctionner dès la validation de la transaction. */
+    void remplacerCle(String apiKeyHash, String apiKeyPrefix) {
+        this.apiKeyHash = apiKeyHash;
+        this.apiKeyPrefix = apiKeyPrefix;
+    }
+
     @Override
     public UUID getId() { return id; }
     public String getName() { return name; }

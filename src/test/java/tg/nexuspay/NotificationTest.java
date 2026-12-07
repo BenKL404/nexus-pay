@@ -190,6 +190,19 @@ public class NotificationTest {
         assertThat(notifications.findByPaymentIdOrderByCreatedAt(c.paiement())).hasSize(1);
     }
 
+    /** Un compte désactivé ne peut plus appeler l'API, mais ses clients ont pu être débités : il est notifié. */
+    @Test
+    void unMarchandDesactiveEstToujoursNotifieDeSesPaiementsEnCours() {
+        Contexte c = paiementTransmis(true);
+        merchantService.activer(c.marchand(), false);
+
+        webhookOperateur(c.reference(), PaymentStatus.SUCCESS);
+        MerchantNotification n = notification(c.paiement());
+        MARCHAND.pour(n.getId().toString(), FauxOperateur.repond(204, ""));
+
+        assertThat(passage(n.getId())).singleElement().isInstanceOf(Outcome.Delivered.class);
+    }
+
     @Test
     void unMarchandSansUrlNeRecoitRien() {
         Contexte c = paiementTransmis(false);

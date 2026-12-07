@@ -1,6 +1,7 @@
 package tg.nexuspay;
 
 import java.io.PrintStream;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -12,6 +13,9 @@ import tg.nexuspay.merchant.MerchantService;
  * <pre>
  *   java -jar nexus-pay.jar --creer-marchand="Boutique Kofi" [--url-notification=https://…]
  *   java -jar nexus-pay.jar --changer-url-notification=&lt;id du marchand&gt; --url-notification=https://…
+ *   java -jar nexus-pay.jar --renouveler-cle=&lt;id du marchand&gt;
+ *   java -jar nexus-pay.jar --desactiver-marchand=&lt;id du marchand&gt;
+ *   java -jar nexus-pay.jar --reactiver-marchand=&lt;id du marchand&gt;
  * </pre>
  * La création affiche la clé d'API et le secret de notification. <b>Ils ne seront plus jamais affichés</b> :
  * seule l'empreinte de la clé est conservée. Sans l'une de ces options, ce composant ne fait rien.
@@ -24,7 +28,11 @@ public class MerchantAdminCommand implements ApplicationRunner {
     static final String OPTION_CHANGER_URL = "changer-url-notification";
 
     /** Options qui font démarrer l'application en mode commande (voir {@code NexusPayApplication.main}). */
-    static final java.util.List<String> COMMANDES = java.util.List.of(OPTION, OPTION_CHANGER_URL);
+    static final String OPTION_RENOUVELER_CLE = "renouveler-cle";
+    static final String OPTION_DESACTIVER = "desactiver-marchand";
+    static final String OPTION_REACTIVER = "reactiver-marchand";
+    static final java.util.List<String> COMMANDES = java.util.List.of(
+            OPTION, OPTION_CHANGER_URL, OPTION_RENOUVELER_CLE, OPTION_DESACTIVER, OPTION_REACTIVER);
 
     private final MerchantService merchants;
     private final PrintStream sortie;
@@ -46,13 +54,53 @@ public class MerchantAdminCommand implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (args.containsOption(OPTION_CHANGER_URL)) {
-            changerUrl(args);
+        List<String> demandees = COMMANDES.stream().filter(args::containsOption).toList();
+        if (demandees.size() > 1) {
+            throw new IllegalArgumentException("Une seule commande à la fois : " + demandees);
+        }
+        if (demandees.isEmpty()) {
             return;
         }
-        if (!args.containsOption(OPTION)) {
-            return;
+        switch (demandees.getFirst()) {
+            case OPTION_CHANGER_URL -> changerUrl(args);
+            case OPTION_RENOUVELER_CLE -> renouvelerCle(args);
+            case OPTION_DESACTIVER -> activer(args, OPTION_DESACTIVER, false);
+            case OPTION_REACTIVER -> activer(args, OPTION_REACTIVER, true);
+            default -> creer(args);
         }
+    }
+
+    private void renouvelerCle(ApplicationArguments args) {
+        MerchantService.NouvelleCle n = merchants.renouvelerCle(identifiant(args, OPTION_RENOUVELER_CLE));
+        // Sur la sortie standard, jamais dans les journaux (voir la création).
+        sortie.println();
+        sortie.println("Clé d'API renouvelée pour " + n.marchand().getName() + " (" + n.marchand().getId() + ") :");
+        sortie.println("  nouvelle clé d'API    : " + n.cleApi());
+        sortie.println("  ancienne clé          : " + n.anciennePrefixe() + "… refusée dès maintenant");
+        if (!n.marchand().isActive()) {
+            sortie.println("  attention             : le compte est désactivé, la nouvelle clé sera refusée aussi.");
+        }
+        sortie.println();
+        sortie.println("Transmettez la nouvelle clé au marchand par un canal sûr. Elle ne sera plus jamais affichée.");
+        sortie.println();
+    }
+
+    private void activer(ApplicationArguments args, String option, boolean actif) {
+        java.util.UUID id = identifiant(args, option);
+        boolean change = merchants.activer(id, actif);
+        sortie.println();
+        if (!change) {
+            sortie.println("Le marchand " + id + " était déjà " + (actif ? "actif" : "désactivé") + " : rien n'a changé.");
+        } else if (actif) {
+            sortie.println("Marchand " + id + " réactivé : sa clé d'API est de nouveau acceptée.");
+        } else {
+            sortie.println("Marchand " + id + " désactivé : sa clé d'API est refusée (401) dès maintenant.");
+            sortie.println("Ses paiements en cours continuent d'être traités et notifiés.");
+        }
+        sortie.println();
+    }
+
+    private void creer(ApplicationArguments args) {
         String nom = premiere(args, OPTION);
         String url = args.containsOption(OPTION_URL) ? premiere(args, OPTION_URL) : null;
         MerchantService.NouveauMarchand n = merchants.creer(nom, url);
@@ -73,12 +121,7 @@ public class MerchantAdminCommand implements ApplicationRunner {
     }
 
     private void changerUrl(ApplicationArguments args) {
-        java.util.UUID id;
-        try {
-            id = java.util.UUID.fromString(premiere(args, OPTION_CHANGER_URL));
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("--" + OPTION_CHANGER_URL + " attend l'identifiant (UUID) du marchand.");
-        }
+        java.util.UUID id = identifiant(args, OPTION_CHANGER_URL);
         if (!args.containsOption(OPTION_URL)) {
             throw new IllegalArgumentException("--" + OPTION_CHANGER_URL + " exige --" + OPTION_URL + "=https://…");
         }
@@ -88,6 +131,14 @@ public class MerchantAdminCommand implements ApplicationRunner {
         sortie.println("  " + m.getNotificationUrl());
         sortie.println("Les notifications en attente partiront vers cette URL à leur prochaine tentative.");
         sortie.println();
+    }
+
+    private static java.util.UUID identifiant(ApplicationArguments args, String option) {
+        try {
+            return java.util.UUID.fromString(premiere(args, option));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("--" + option + " attend l'identifiant (UUID) du marchand.");
+        }
     }
 
     private static String premiere(ApplicationArguments args, String option) {
