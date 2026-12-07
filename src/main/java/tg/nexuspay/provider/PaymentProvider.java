@@ -23,4 +23,16 @@ public interface PaymentProvider {
      * @return la référence de la transaction côté opérateur
      */
     String initiate(Payment payment);
+
+    /**
+     * Demande à l'opérateur de rembourser {@code refund.getAmount()} sur le paiement {@code payment} (déjà
+     * {@code SUCCESS}, {@code providerReference} renseignée).
+     * <p>
+     * Même garantie « au moins une fois » qu'{@link #initiate} : appelé par {@code RefundDispatcher}, hors
+     * transaction. Une implémentation réelle <b>doit</b> transmettre {@code refund.getId()} comme clé
+     * d'idempotence, pour que le client ne soit jamais remboursé deux fois.
+     *
+     * @return la référence du remboursement côté opérateur
+     */
+    String refund(Payment payment, tg.nexuspay.refund.Refund refund);
 }

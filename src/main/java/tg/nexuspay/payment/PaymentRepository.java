@@ -8,6 +8,15 @@ import tg.nexuspay.provider.ProviderCode;
 
 public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
+    /**
+     * Paiement verrouillé jusqu'à la fin de la transaction ({@code SELECT … FOR UPDATE}). Sert à sérialiser les
+     * demandes de remboursement d'un même paiement : sans verrou, deux demandes simultanées liraient le même
+     * montant engagé et pourraient ensemble dépasser le montant du paiement.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Payment p where p.id = :id")
+    Optional<Payment> findLockedById(UUID id);
+
     Optional<Payment> findByProviderReference(String providerReference);
 
     /** Paiements transmis à cet opérateur (référence connue) et créés dans [{@code debut}, {@code fin}) : rapprochement. */

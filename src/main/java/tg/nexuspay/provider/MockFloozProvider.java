@@ -22,4 +22,9 @@ public class MockFloozProvider implements PaymentProvider {
     public String initiate(Payment payment) {
         return "FZ-" + UUID.randomUUID();
     }
+
+    @Override
+    public String refund(Payment payment, tg.nexuspay.refund.Refund refund) {
+        return "FLR-" + UUID.randomUUID();
+    }
 }

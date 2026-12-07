@@ -54,6 +54,7 @@ public class HttpPaymentProvider implements PaymentProvider {
 
     private final ProviderCode code;
     private final URI endpoint;
+    private final URI endpointRemboursements;
     private final Duration deadline;
     private final HttpClient client;
     private final ObjectMapper json;
@@ -62,6 +63,7 @@ public class HttpPaymentProvider implements PaymentProvider {
                                ObjectMapper json) {
         this.code = code;
         this.endpoint = URI.create(baseUrl.toString().replaceAll("/+$", "") + "/payments");
+        this.endpointRemboursements = URI.create(baseUrl.toString().replaceAll("/+$", "") + "/refunds");
         this.deadline = deadline;
         this.json = json;
         this.client = HttpClient.newBuilder()
@@ -77,12 +79,31 @@ public class HttpPaymentProvider implements PaymentProvider {
 
     @Override
     public String initiate(Payment payment) {
-        HttpRequest requete = HttpRequest.newBuilder(endpoint)
+        // La même clé à chaque reprise de l'outbox : l'opérateur peut dédoublonner.
+        return appeler(endpoint, payment.getId().toString(), corps(payment));
+    }
+
+    /**
+     * Même format provisoire que l'initiation : {@code POST {base-url}/refunds}, réponse {@code {"reference": …}},
+     * mêmes délais et même classement des erreurs. Clé d'idempotence : l'id du remboursement.
+     */
+    @Override
+    public String refund(Payment payment, tg.nexuspay.refund.Refund refund) {
+        Map<String, Object> champs = new LinkedHashMap<>();
+        champs.put("refundId", refund.getId().toString());
+        champs.put("paymentId", payment.getId().toString());
+        champs.put("providerReference", payment.getProviderReference());
+        champs.put("amount", refund.getAmount());
+        champs.put("currency", payment.getCurrency());
+        return appeler(endpointRemboursements, refund.getId().toString(), json(champs));
+    }
+
+    private String appeler(URI cible, String cleIdempotence, String corps) {
+        HttpRequest requete = HttpRequest.newBuilder(cible)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
-                // La même clé à chaque reprise de l'outbox : l'opérateur peut dédoublonner.
-                .header("Idempotency-Key", payment.getId().toString())
-                .POST(HttpRequest.BodyPublishers.ofString(corps(payment)))
+                .header("Idempotency-Key", cleIdempotence)
+                .POST(HttpRequest.BodyPublishers.ofString(corps))
                 .build();
 
         HttpResponse<String> reponse = envoyer(requete);
@@ -130,6 +151,10 @@ public class HttpPaymentProvider implements PaymentProvider {
         champs.put("currency", payment.getCurrency());
         champs.put("payerPhone", payment.getPayerPhone());
         champs.put("merchantReference", payment.getMerchantReference());
+        return json(champs);
+    }
+
+    private String json(Map<String, Object> champs) {
         try {
             return json.writeValueAsString(champs);
         } catch (IOException e) {

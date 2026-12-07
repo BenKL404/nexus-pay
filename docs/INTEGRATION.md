@@ -66,7 +66,6 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 | Limite | Conséquence pour vous |
 |---|---|
 | **URL de notification non modifiable par l'API** | Pour la changer, demandez-le à l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
-| **Pas de remboursement** | Un paiement `SUCCESS` ne peut pas être remboursé par l'API. Seul un paiement encore `PENDING` peut être annulé ([§ 7](#annuler-un-paiement-en-attente)). |
 | **Clé d'API renouvelable seulement sur demande** | La clé ne se change pas par l'API : demandez-en une nouvelle à l'équipe Nexus Pay ([§ 4](#4-sauthentifier)). |
 
 ---
@@ -516,13 +515,113 @@ curl -X POST http://localhost:8080/api/v1/payments/09c5433f-edf9-440c-9725-7c5f6
 
 **Ce que l'annulation ne fait pas** : les opérateurs ne permettent pas de retirer une demande déjà affichée sur le téléphone du client (`providerReference` renseignée). Nexus Pay cesse d'attendre, mais le client peut encore la valider. Dans ce cas, le paiement **reste `FAILED`**, et l'équipe Nexus Pay est alertée et rembourse le client (trace `LATE_SUCCESS_AFTER_CANCELLATION` dans l'historique, [§ 9](#9-consulter-lhistorique-dun-paiement)). Annulé avant d'avoir été transmis (`providerReference` nulle), un paiement n'atteint jamais le client.
 
+### Rembourser un paiement réussi
+
+```
+POST /api/v1/payments/{id}/refunds
+```
+
+Un paiement `SUCCESS` se rembourse **en tout ou en partie**, en une ou plusieurs fois. Le paiement, lui, reste `SUCCESS` : chaque remboursement a son propre identifiant et son propre statut.
+
+| Élément | Règle |
+|---|---|
+| En-tête `Idempotency-Key` | **Obligatoire**, comme à la création d'un paiement ([§ 6](#6-rejouer-une-requête-sans-risque--lidempotence)) : rejouez avec la même clé en cas de doute, le client ne sera jamais remboursé deux fois. Une clé déjà utilisée pour créer un paiement peut resservir ici. |
+| `amount` | Obligatoire, entier strictement positif, en francs CFA. La somme des remboursements réussis ou en cours ne dépasse jamais le montant du paiement. |
+| `reason` | Facultatif, 140 caractères au plus. Pour vous : renvoyé tel quel, jamais transmis à l'opérateur. |
+
+Exemple, réponse `201 Created` :
+
+```bash
+curl -X POST http://localhost:8080/api/v1/payments/9e88b9b5-20bd-442d-9aaa-59334a7e0f14/refunds \
+  -H "Authorization: Bearer $NEXUSPAY_API_KEY" \
+  -H "Idempotency-Key: 6f0d0a52-2d1e-4a8b-9a33-0b7e6c9e1f10" \
+  -H "Content-Type: application/json" \
+  -d '{"amount": 2000, "reason": "Article retourné"}'
+```
+
+```
+HTTP/1.1 201
+Location: /api/v1/payments/9e88b9b5-20bd-442d-9aaa-59334a7e0f14/refunds/85c615bd-69bc-4b46-ae82-f11b5ffdf04e
+```
+
+```json
+{
+  "id": "85c615bd-69bc-4b46-ae82-f11b5ffdf04e",
+  "paymentId": "9e88b9b5-20bd-442d-9aaa-59334a7e0f14",
+  "amount": 2000,
+  "currency": "XOF",
+  "reason": "Article retourné",
+  "providerReference": null,
+  "status": "PENDING",
+  "createdAt": "2026-12-07T15:03:40.403411418Z",
+  "updatedAt": "2026-12-07T15:03:40.403411418Z",
+  "completedAt": null
+}
+```
+
+Comme pour un paiement, un `201` signifie que la demande est **enregistrée** : l'opérateur est contacté juste après, en général dans la seconde. Le même appel rejoué avec la même clé répond `200` avec l'en-tête `Idempotent-Replayed: true` et le même remboursement.
+
+| `status` | Signification |
+|---|---|
+| `PENDING` | Demande enregistrée, en cours de transmission à l'opérateur |
+| `SUCCESS` | Remboursement accepté par l'opérateur (`providerReference` et `completedAt` renseignés) — **définitif** |
+| `FAILED` | Refusé par l'opérateur, ou opérateur injoignable après 5 tentatives (environ 1 minute) — **définitif** ; son montant redevient remboursable, vous pouvez refaire une demande |
+
+Vous recevez la notification `refund.succeeded` ou `refund.failed` ([§ 8](#8-recevoir-les-notifications)). Pour interroger :
+
+```
+GET /api/v1/payments/{id}/refunds               liste, du plus ancien au plus récent
+GET /api/v1/payments/{id}/refunds/{refundId}    un remboursement
+```
+
+Le même remboursement, une seconde plus tard :
+
+```json
+[
+  {
+    "id": "85c615bd-69bc-4b46-ae82-f11b5ffdf04e",
+    "paymentId": "9e88b9b5-20bd-442d-9aaa-59334a7e0f14",
+    "amount": 2000,
+    "currency": "XOF",
+    "reason": "Article retourné",
+    "providerReference": "TMR-98e9b75c-6690-4f74-b50a-46bc3ee39e5c",
+    "status": "SUCCESS",
+    "createdAt": "2026-12-07T15:03:40.403411Z",
+    "updatedAt": "2026-12-07T15:03:40.708803Z",
+    "completedAt": "2026-12-07T15:03:40.708803Z"
+  }
+]
+```
+
+Refus possibles :
+
+| Cas | Réponse |
+|---|---|
+| Montant supérieur au reste remboursable | `422`, code `REFUND_AMOUNT_EXCEEDED` |
+| Paiement `PENDING` ou `FAILED` | `409`, code `REFUND_NOT_ALLOWED` (un paiement `PENDING` s'annule) |
+| `amount` absent, nul ou négatif ; `reason` trop long | `400`, code `VALIDATION_ERROR` |
+| Paiement inexistant ou d'un autre marchand | `404`, code `NOT_FOUND` |
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "Montant demandé (4000) supérieur au montant encore remboursable (3000).",
+  "instance": "/api/v1/payments/9e88b9b5-20bd-442d-9aaa-59334a7e0f14/refunds",
+  "code": "REFUND_AMOUNT_EXCEEDED"
+}
+```
+
+Un paiement `FAILED` pour lequel le client a malgré tout été débité (validation après expiration ou après annulation) ne se rembourse pas par l'API : l'équipe Nexus Pay s'en charge, comme indiqué plus haut.
+
 ---
 
 ## 8. Recevoir les notifications
 
 Quand un paiement atteint son statut final, Nexus Pay envoie un `POST` à **l'URL de notification de votre compte**, indiquée à sa création. L'équipe Nexus Pay peut la changer à votre demande : le changement est immédiat, et les notifications encore en attente de nouvelle tentative partent vers la nouvelle URL. Si votre compte n'en a pas, aucune notification n'est envoyée : vous devez interroger le paiement ([§ 7](#7-suivre-un-paiement)).
 
-Une notification est envoyée **une fois par paiement**, quand il devient `SUCCESS` ou `FAILED`, quelle qu'en soit la cause : validation ou refus du client, refus de l'opérateur, opérateur injoignable, expiration.
+Une notification est envoyée **une fois par paiement**, quand il devient `SUCCESS` ou `FAILED`, quelle qu'en soit la cause : validation ou refus du client, refus de l'opérateur, opérateur injoignable, expiration, annulation. Et **une fois par remboursement**, quand il devient `SUCCESS` ou `FAILED` ([§ 7](#rembourser-un-paiement-réussi)).
 
 ### Ce que vous recevez
 
@@ -567,8 +666,8 @@ Le corps est présenté indenté pour la lecture ; il arrive **sur une seule lig
 | Champ ou en-tête | Description |
 |---|---|
 | `id`, `X-NexusPay-Event-Id`, `Idempotency-Key` | Identifiant de **l'événement** (pas du paiement), identique à chaque tentative d'envoi |
-| `type`, `X-NexusPay-Event-Type` | `payment.succeeded` ou `payment.failed` |
-| `data` | Le paiement, au même format que `GET /api/v1/payments/{id}`, au moment de l'événement |
+| `type`, `X-NexusPay-Event-Type` | `payment.succeeded`, `payment.failed`, `refund.succeeded` ou `refund.failed` |
+| `data` | Pour `payment.*` : le paiement, au même format que `GET /api/v1/payments/{id}`. Pour `refund.*` : le remboursement, au même format que `GET /api/v1/payments/{id}/refunds/{refundId}` (son `paymentId` désigne le paiement). Toujours au moment de l'événement |
 | `X-NexusPay-Timestamp` | Date de signature, en secondes Unix |
 | `X-NexusPay-Signature` | `v1=` suivi de la signature (voir ci-dessous) |
 
@@ -742,6 +841,10 @@ Renvoie les étapes du paiement, de la plus ancienne à la plus récente. Utile 
 | `PAYMENT_FAILED` | Paiement échoué (refus, ou opérateur injoignable après 5 tentatives) |
 | `PAYMENT_EXPIRED` | Paiement passé en `FAILED` faute de validation par le client dans le délai |
 | `PAYMENT_CANCELLED` | Paiement annulé par vous, passé en `FAILED` |
+| `REFUND_REQUESTED` | Remboursement demandé (identifiant, montant, reste remboursable) |
+| `REFUND_ATTEMPT_FAILED` | Échec temporaire d'une tentative de remboursement ; une nouvelle tentative est programmée |
+| `REFUND_SUCCEEDED` | Remboursement accepté par l'opérateur |
+| `REFUND_FAILED` | Remboursement refusé par l'opérateur, ou abandonné après 5 tentatives ; son montant redevient remboursable |
 | `LATE_SUCCESS_AFTER_EXPIRY` | L'opérateur a confirmé le paiement après son expiration ; il reste `FAILED`, l'équipe Nexus Pay rembourse le client |
 | `LATE_SUCCESS_AFTER_CANCELLATION` | L'opérateur a confirmé le paiement après votre annulation ; il reste `FAILED`, l'équipe Nexus Pay rembourse le client |
 | `MERCHANT_NOTIFIED` | Notification de l'issue délivrée à votre URL |
@@ -779,7 +882,9 @@ Toutes les erreurs suivent le format standard [RFC 9457](https://www.rfc-editor.
 | `NOT_FOUND` | 404 | Paiement inexistant, ou d'un autre marchand | Vérifier l'identifiant et la clé d'API utilisée |
 | `CONCURRENT_REQUEST` | 409 | Une requête avec la même clé est en cours ; ou, sur une annulation, le paiement change de statut au même instant | **Réessayer avec la même clé** après une courte attente (1 s) ; pour une annulation, relire le paiement puis réessayer s'il est encore `PENDING` |
 | `INVALID_TRANSITION` | 409 | Annulation d'un paiement déjà `SUCCESS` ou `FAILED` (sans avoir été annulé) | Relire le paiement : son statut est définitif. **Ne pas réessayer.** |
-| `IDEMPOTENCY_KEY_REUSED` | 422 | Même clé, corps différent | Erreur de votre côté : une clé a été réutilisée pour un autre paiement |
+| `IDEMPOTENCY_KEY_REUSED` | 422 | Même clé, corps différent | Erreur de votre côté : une clé a été réutilisée pour un autre paiement (ou un autre remboursement) |
+| `REFUND_NOT_ALLOWED` | 409 | Remboursement d'un paiement qui n'est pas `SUCCESS` | Seul un paiement réussi se rembourse ; un paiement `PENDING` s'annule. **Ne pas réessayer.** |
+| `REFUND_AMOUNT_EXCEEDED` | 422 | Montant supérieur à ce qui reste remboursable | `detail` donne le montant encore remboursable ; consulter la liste des remboursements du paiement |
 | `PROVIDER_UNAVAILABLE` | 422 | Opérateur non configuré sur ce serveur | Contacter l'équipe Nexus Pay |
 | — | 5xx | Erreur du serveur | **Réessayer avec la même clé**, en espaçant les tentatives |
 
@@ -811,7 +916,7 @@ Exemples de messages de validation :
 
 **Vérifiez le montant** du paiement `SUCCESS` avant de livrer : comparez `amount` à celui de la commande.
 
-**Prévoyez le cas `PENDING` prolongé** dans votre interface : un client peut ignorer la demande sur son téléphone, et le paiement n'expire qu'au bout de 30 minutes. Si vous lui proposez de relancer un **nouveau** paiement (nouvelle clé) avant cette échéance, **annulez d'abord l'ancien** ([§ 7](#annuler-un-paiement-en-attente)) : sans cela, les deux pourraient aboutir, et l'API ne sait pas encore rembourser. Si le client valide malgré tout l'ancienne demande déjà affichée sur son téléphone, ce paiement reste `FAILED` et l'équipe Nexus Pay rembourse le client.
+**Prévoyez le cas `PENDING` prolongé** dans votre interface : un client peut ignorer la demande sur son téléphone, et le paiement n'expire qu'au bout de 30 minutes. Si vous lui proposez de relancer un **nouveau** paiement (nouvelle clé) avant cette échéance, **annulez d'abord l'ancien** ([§ 7](#annuler-un-paiement-en-attente)) : sans cela, les deux pourraient aboutir, et vous devriez rembourser l'un d'eux ([§ 7](#rembourser-un-paiement-réussi)). Si le client valide malgré tout l'ancienne demande déjà affichée sur son téléphone, ce paiement reste `FAILED` et l'équipe Nexus Pay rembourse le client.
 
 **Gardez votre propre trace** : `id`, `Idempotency-Key`, `merchantReference` et statut final. Elle servira au rapprochement comptable.
 
