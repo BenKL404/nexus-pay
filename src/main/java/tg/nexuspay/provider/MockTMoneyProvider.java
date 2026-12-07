@@ -23,4 +23,9 @@ public class MockTMoneyProvider implements PaymentProvider {
     public String initiate(Payment payment) {
         return "TM-" + UUID.randomUUID();
     }
+
+    @Override
+    public String refund(Payment payment, tg.nexuspay.refund.Refund refund) {
+        return "TMR-" + UUID.randomUUID();
+    }
 }

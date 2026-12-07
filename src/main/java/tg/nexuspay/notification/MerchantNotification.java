@@ -34,6 +34,10 @@ public class MerchantNotification implements Persistable<UUID> {
     @Column(name = "payment_id", nullable = false)
     private UUID paymentId;
 
+    /** Sujet de l'événement : le paiement, ou le remboursement. Unique avec le type d'événement. */
+    @Column(name = "subject_id", nullable = false)
+    private UUID subjectId;
+
     @Column(name = "event_type", nullable = false, length = 32)
     private String eventType;
 
@@ -69,12 +73,13 @@ public class MerchantNotification implements Persistable<UUID> {
         // JPA
     }
 
-    static MerchantNotification create(UUID id, UUID merchantId, UUID paymentId, String eventType, String payload,
-                                       Clock clock) {
+    static MerchantNotification create(UUID id, UUID merchantId, UUID paymentId, UUID subjectId, String eventType,
+                                       String payload, Clock clock) {
         MerchantNotification n = new MerchantNotification();
         n.id = id;
         n.merchantId = merchantId;
         n.paymentId = paymentId;
+        n.subjectId = subjectId;
         n.eventType = eventType;
         n.payload = payload;
         n.status = NotificationStatus.PENDING;
@@ -115,6 +120,7 @@ public class MerchantNotification implements Persistable<UUID> {
 
     public UUID getMerchantId() { return merchantId; }
     public UUID getPaymentId() { return paymentId; }
+    public UUID getSubjectId() { return subjectId; }
     public String getEventType() { return eventType; }
     public String getPayload() { return payload; }
     public NotificationStatus getStatus() { return status; }

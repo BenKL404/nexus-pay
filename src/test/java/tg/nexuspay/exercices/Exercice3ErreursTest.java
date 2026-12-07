@@ -47,7 +47,9 @@ class Exercice3ErreursTest {
                 Arguments.of(new InvalidTransition(PaymentStatus.SUCCESS, PaymentStatus.FAILED), 409, "INVALID_TRANSITION"),
                 Arguments.of(new WebhookStatusConflict(PaymentStatus.SUCCESS, PaymentStatus.FAILED), 409, "WEBHOOK_STATUS_CONFLICT"),
                 Arguments.of(new InvalidWebhook("illisible"), 400, "INVALID_WEBHOOK"),
-                Arguments.of(new ProviderUnavailable(ProviderCode.FLOOZ), 422, "PROVIDER_UNAVAILABLE"));
+                Arguments.of(new ProviderUnavailable(ProviderCode.FLOOZ), 422, "PROVIDER_UNAVAILABLE"),
+                Arguments.of(new BusinessError.RefundNotAllowed(PaymentStatus.PENDING), 409, "REFUND_NOT_ALLOWED"),
+                Arguments.of(new BusinessError.RefundAmountExceeded(6000, 5000), 422, "REFUND_AMOUNT_EXCEEDED"));
     }
 
     @ParameterizedTest(name = "{0} -> {1} {2}")

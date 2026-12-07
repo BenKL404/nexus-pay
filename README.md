@@ -129,7 +129,7 @@ Les opérateurs sont isolés derrière l'interface `PaymentProvider` : brancher 
 - [x] Notifications au marchand (appel signé vers son URL, avec reprise automatique)
 - [x] Pattern outbox : appel opérateur hors transaction, avec reprise automatique
 - [x] Expiration des paiements restés `PENDING` (30 min, configurable) : `FAILED` avec `expiredAt`
-- [~] Annulation et remboursement : annulation d'un paiement `PENDING` (`POST /api/v1/payments/{id}/cancel`) disponible ; remboursement à venir
+- [x] Annulation d'un paiement `PENDING` et remboursement total ou partiel d'un paiement `SUCCESS` (appel opérateur au format provisoire, comme l'initiation)
 - [~] Rapprochement quotidien avec les relevés des opérateurs : comparaison, écarts, exécution rejouable, commande `--rapprocher=AAAA-MM-JJ` et jauge Grafana prêts. Lecture des relevés à écrire quand leur format sera connu ; tâche quotidienne désactivée d'ici là
 - [~] Clients HTTP T-Money / Flooz : client générique prêt (délais, annulation, classement des erreurs, clé d'idempotence), activable par `TMONEY_MODE=http` / `FLOOZ_MODE=http`. Format des messages à adapter à la documentation sandbox, pas encore disponible
 - [x] Tests d'intégration PostgreSQL avec Testcontainers

@@ -14,7 +14,7 @@ import org.springframework.data.jpa.repository.Query;
  */
 public interface MerchantNotificationRepository extends JpaRepository<MerchantNotification, UUID> {
 
-    boolean existsByPaymentIdAndEventType(UUID paymentId, String eventType);
+    boolean existsBySubjectIdAndEventType(UUID subjectId, String eventType);
 
     List<MerchantNotification> findByPaymentIdOrderByCreatedAt(UUID paymentId);
 

@@ -34,10 +34,13 @@ public class OutboxScheduling {
     private final NotificationDispatcher notifications;
     private final ExpirationService expirations;
     private final WebhookOrphans orphelins;
+    private final tg.nexuspay.refund.RefundDispatcher remboursements;
 
     public OutboxScheduling(OutboxDispatcher dispatcher, WebhookService webhooks, NotificationDispatcher notifications,
-                            ExpirationService expirations, WebhookOrphans orphelins) {
+                            ExpirationService expirations, WebhookOrphans orphelins,
+                            tg.nexuspay.refund.RefundDispatcher remboursements) {
         this.orphelins = orphelins;
+        this.remboursements = remboursements;
         this.dispatcher = dispatcher;
         this.webhooks = webhooks;
         this.notifications = notifications;
@@ -45,7 +48,8 @@ public class OutboxScheduling {
     }
 
     /**
-     * Cinq étapes, dans cet ordre : le dispatcher enregistre des références opérateur ; la réconciliation
+     * Six étapes, dans cet ordre : le dispatcher enregistre des références opérateur ; les remboursements en
+     * attente partent chez l'opérateur ; la réconciliation
      * applique les webhooks arrivés avant elles ; ceux qui attendent en vain depuis trop longtemps sont
      * archivés comme orphelins ; les paiements non validés à temps expirent ; puis les
      * notifications aux marchands partent, y compris celles que les étapes précédentes viennent de créer. Chacune est protégée séparément : la panne de
@@ -59,6 +63,11 @@ public class OutboxScheduling {
             // Une exception non rattrapée est journalisée par Spring et le planificateur continue,
             // mais on préfère un message qui dit de quoi il s'agit.
             log.error("Passage du dispatcher d'outbox en échec", e);
+        }
+        try {
+            remboursements.dispatchDue();
+        } catch (RuntimeException e) {
+            log.error("Envoi des remboursements en échec", e);
         }
         try {
             webhooks.reconcilierAnticipes();

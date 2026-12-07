@@ -45,6 +45,14 @@ public sealed interface BusinessError {
     record ProviderUnavailable(ProviderCode provider) implements BusinessError {
     }
 
+    /** Remboursement demandé pour un paiement qui n'est pas {@code SUCCESS}. */
+    record RefundNotAllowed(PaymentStatus status) implements BusinessError {
+    }
+
+    /** Remboursement supérieur à ce qui reste remboursable sur le paiement. */
+    record RefundAmountExceeded(long requested, long refundable) implements BusinessError {
+    }
+
     /**
      * Message lisible, construit par un {@code switch} à motifs.
      * <p>
@@ -73,6 +81,10 @@ public sealed interface BusinessError {
                     "Le paiement est déjà " + current + ".";
             case InvalidWebhook(var reason) -> reason;
             case ProviderUnavailable(var provider) -> "Opérateur non disponible : " + provider;
+            case RefundNotAllowed(var status) ->
+                    "Seul un paiement SUCCESS peut être remboursé (statut actuel : " + status + ").";
+            case RefundAmountExceeded(long requested, long refundable) ->
+                    "Montant demandé (" + requested + ") supérieur au montant encore remboursable (" + refundable + ").";
         };
     }
 }

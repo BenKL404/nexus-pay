@@ -189,6 +189,32 @@ Aucun opérateur ne retire une demande déjà sur le téléphone du client : un 
 `CONCURRENT_REQUEST`. Limite connue : si `onSuccess` perd cette course, la référence n'est pas enregistrée et un
 SUCCESS tardif finira en webhook orphelin (archivé, à investiguer).
 
+### Remboursements
+
+Package `refund/`, migration `V14`. `POST /api/v1/payments/{id}/refunds` (`Idempotency-Key` obligatoire, corps
+`{amount, reason?}`), `GET …/refunds` et `GET …/refunds/{refundId}` (`RefundController`). Entité `Refund` à cycle de
+vie propre ; le paiement **reste `SUCCESS`**. Total ou partiel, plusieurs par paiement.
+
+- **Plafond** : `RefundService.create` verrouille le paiement (`PaymentRepository.findLockedById`, `SELECT … FOR
+  UPDATE`) **avant** de lire le montant engagé (`RefundRepository.montantEngage` : réussis + en cours ; un échec
+  libère son montant). Sans verrou, dix demandes simultanées dépassent le montant (vérifié par sabotage, H2 et
+  PostgreSQL).
+- **Idempotence** : clé par marchand propre aux remboursements, contrainte `UNIQUE (merchant_id, idempotency_key)`
+  sur `refunds`, recherche faite **après** le verrou. Empreinte : paiement + montant + motif.
+- **Envoi** : `RefundDispatcher`, copie assumée d'`OutboxDispatcher` (réclamer / appeler hors transaction /
+  conclure ; UPDATE conditionnels de `RefundRepository`, jeton `attempts`, bail), réglages `nexuspay.outbox.*`. Étape
+  de `OutboxScheduling.run` juste après l'outbox. La ligne `refunds` porte elle-même l'état d'envoi : l'entité n'est
+  **jamais** sauvegardée après sa création. `IN_PROGRESS` est montré `PENDING` par l'API.
+- **Opérateur** : `PaymentProvider.refund(payment, refund)` ; `HttpPaymentProvider` envoie `POST {base-url}/refunds`
+  avec `Idempotency-Key` = id du remboursement (format **provisoire**, comme l'initiation ; ni numéro du payeur ni
+  motif dans le corps). Les simulateurs renvoient `TMR-…` / `FLR-…`.
+- Le motif est un texte libre du marchand : jamais dans l'audit ni les journaux.
+- Hors périmètre : un paiement `FAILED` débité quand même (`LATE_SUCCESS_*`) se rembourse à la main.
+
+Tests : [RemboursementTest](src/test/java/tg/nexuspay/RemboursementTest.java) (et sa variante PostgreSQL),
+`HttpRemboursementTest` (adaptateur HTTP contre `FauxOperateur`). Sabotages vérifiés : sans verrou, échec qui ne
+libère pas son montant, refus traité comme temporaire, succès non notifié, clé d'idempotence = id du paiement.
+
 ### Rapprochement avec les relevés des opérateurs (issue #7, en préparation)
 
 Package `reconciliation/`, migration `V12`. **Aucune source de relevés n'existe en production** : le format des
@@ -226,6 +252,8 @@ Il est appelé aux **cinq** endroits où un paiement devient final : `WebhookSer
 `WebhookService.reconcilier`, l'abandon dans `OutboxDispatcher.onFailure`, `ExpirationService` et
 `PaymentService.annuler`. Un nouveau chemin vers un statut
 final doit l'appeler aussi, juste après `PaymentMetrics.termine`. Rien n'est créé sans marchand ni URL.
+Les remboursements ont leur pendant, `remboursementTermine` (`refund.succeeded` / `refund.failed`). L'unicité
+porte sur `(subject_id, event_type)` (migration `V14`) : le sujet est le paiement ou le remboursement.
 
 `NotificationDispatcher` (dernière étape de `OutboxScheduling.run`) suit **exactement** le modèle de
 `OutboxDispatcher` : réclamer / envoyer hors transaction / conclure, `UPDATE` conditionnels, bail et jeton de
@@ -368,10 +396,11 @@ Chaque opérateur a un mode (`nexuspay.operators.<op>.mode`) : `mock` (défaut, 
 (`HttpPaymentProvider`, créé par `OperatorsConfiguration`). Les deux beans portent des conditions
 inverses ; `ProviderRegistry` refuse de démarrer si deux adaptateurs déclarent le même opérateur.
 
-**Le format des messages HTTP est provisoire** (`POST {base-url}/payments`, réponse
-`{"reference": ...}`) : il a été défini sans documentation opérateur, faute d'accès sandbox. Ne pas le
-présenter comme l'API réelle de T-Money ou Flooz. À l'arrivée de la doc, seuls `corps()` et
-`reference()` de `HttpPaymentProvider` devraient changer.
+**Le format des messages HTTP est provisoire** (`POST {base-url}/payments` et `POST {base-url}/refunds`,
+réponse `{"reference": ...}`) : il a été défini sans documentation opérateur, faute d'accès sandbox. Ne pas le
+présenter comme l'API réelle de T-Money ou Flooz. À l'arrivée de la doc, seuls `corps()`, le corps construit
+dans `refund()` et `reference()` de `HttpPaymentProvider` devraient changer : `appeler()` (délai, annulation,
+classement des erreurs) est commun aux deux appels.
 
 Ce qui, en revanche, est vérifié et ne doit pas être simplifié :
 
@@ -396,8 +425,9 @@ Les tests utilisent [FauxOperateur](src/test/java/tg/nexuspay/exercices/FauxOper
 ### Ajouter un opérateur
 
 1. Ajouter la valeur dans l'enum `ProviderCode`.
-2. Créer un `@Component` qui implémente `PaymentProvider` — `ProviderRegistry` le découvre tout seul via
-   l'injection de `List<PaymentProvider>` et l'indexe par `code()`.
+2. Créer un `@Component` qui implémente `PaymentProvider` (`initiate` **et** `refund`, chacun avec sa clé
+   d'idempotence) — `ProviderRegistry` le découvre tout seul via l'injection de `List<PaymentProvider>` et
+   l'indexe par `code()`.
 3. Donner ses préfixes mobiles à la constante d'enum (le constructeur les exige).
 4. Ajouter le secret dans `WebhookProperties.secretFor` (le `switch` est exhaustif sur l'enum : l'oubli est
    une erreur de compilation) et la clé correspondante dans `application.yml` + `src/test/resources/application.properties`.
@@ -561,6 +591,8 @@ port (sinon il passerait même si la configuration de production perdait la sép
 | `nexuspay_webhook_inbox_oldest_age_seconds` | jauge | — | `WebhookInboxMetrics` ; référence jamais apparue si elle grandit |
 | `nexuspay_webhook_orphans_total` | compteur | `provider` | `WebhookOrphans` ; webhook archivé sans paiement : **à investiguer** |
 | `nexuspay_payments_late_success_total` | compteur | `provider` | `LateSuccessRecorder` ; validé après expiration : **remboursement manuel**, doit rester à 0 |
+| `nexuspay_refunds_completed_total` | compteur | `provider`, `status` | `RefundDispatcher`, **après commit** ; remboursements terminés |
+| `nexuspay_refund_outcomes_total` | compteur | `outcome` | `RefundDispatcher` ; résultats des tentatives d'envoi |
 | `nexuspay_reconciliation_discrepancies` | jauge | `type` | `RapprochementMetrics` ; écarts de rapprochement des 7 derniers jours, à examiner |
 
 **Grafana** : `docker compose up -d` démarre Prometheus (qui lit `host.docker.internal:8081`) et Grafana

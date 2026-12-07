@@ -67,6 +67,10 @@ public class ApiExceptionHandler {
             // défendable si l'indisponibilité devient un jour temporaire (opérateur en panne).
             case ProviderUnavailable p ->
                     problem(HttpStatus.UNPROCESSABLE_ENTITY, "PROVIDER_UNAVAILABLE", error.message());
+            case BusinessError.RefundNotAllowed r ->
+                    problem(HttpStatus.CONFLICT, "REFUND_NOT_ALLOWED", error.message());
+            case BusinessError.RefundAmountExceeded r ->
+                    problem(HttpStatus.UNPROCESSABLE_ENTITY, "REFUND_AMOUNT_EXCEEDED", error.message());
         };
     }
 
