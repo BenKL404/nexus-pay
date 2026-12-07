@@ -4,7 +4,9 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/nexuspay}
     username: ${DB_USER:nexuspay}
-    password: ${DB_PASSWORD:nexuspay}
+    # Aucun mot de passe par défaut : celui du développement (nexuspay) est dans le profil dev, et refusé
+    # au démarrage hors de ce profil (voir MotDePasseBaseVerification).
+    password: ${DB_PASSWORD:}
   jackson:
     deserialization:
       # Par défaut, Jackson accepte 5000.5 pour un champ entier et le TRONQUE en 5000 : un paiement

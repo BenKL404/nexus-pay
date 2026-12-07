@@ -17,7 +17,7 @@ codes d'erreur) restent en anglais. Garder cette convention.
 docker compose up -d                        # PostgreSQL + Prometheus (:9090) + Grafana (:3000), sur 127.0.0.1
 NEXUSPAY_DB_PORT=5436 docker compose up -d  # si 5432 est pris : sur cette machine, 5432 à 5434 et 5440 le sont par d'autres projets
 DB_URL=jdbc:postgresql://localhost:5436/nexuspay SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run   # API :8080, supervision :8081
-java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Nom"      # crée un compte, affiche sa clé
+SPRING_PROFILES_ACTIVE=dev java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Nom"   # crée un compte, affiche sa clé
 ./mvnw verify                               # compilation + tous les tests (~30 s, dont PostgreSQL via Docker)
 ./mvnw test -Dtest=PaymentApiTest           # une classe de test
 ./mvnw test -Dtest='PaymentApiTest#webhookRejoueEstIgnoreEtWebhookContradictoireRefuse'   # un seul test
@@ -673,4 +673,14 @@ développement ou de moins de 32 caractères, sauf `nexuspay.webhooks.allow-dev-
 webhook reçu) et dans le profil `dev` ([application-dev.yml](src/main/resources/application-dev.yml)), qui sert au
 développement local. Un
 secret absent est refusé même avec le drapeau. Les messages nomment la variable, jamais la valeur. Tests :
-`WebhookPropertiesTest`. Non traité : le mot de passe de base par défaut (`DB_PASSWORD`, `nexuspay`).
+`WebhookPropertiesTest`.
+
+**Mot de passe de la base.** Pas de valeur par défaut dans `application.yml` (`${DB_PASSWORD:}`) : celui de
+`docker-compose.yml`, `nexuspay`, public, n'est fourni que par le profil `dev`. `common/MotDePasseBaseVerification`,
+un `EnvironmentPostProcessor` enregistré dans `META-INF/spring.factories`, refuse de démarrer avec ce mot de passe
+hors profil `dev` (`nexuspay.database.allow-dev-password`), mode commande compris. C'est un contrôle sur
+l'environnement et non un bean : un bean pouvait être créé après Flyway, qui aurait déjà migré la base. Il doit
+passer **après** le chargement des fichiers (`LOWEST_PRECEDENCE`), sinon `DB_PASSWORD=nexuspay` lu à travers
+`application.yml` passe inaperçu. Mot de passe vide accepté (authentification par certificat possible). Tests :
+`MotDePasseBaseVerificationTest`, par de vrais démarrages d'une application vide ; celui de `DB_PASSWORD` ne
+charge que `application.yml`, l'`application.properties` des tests fixant un mot de passe vide.
