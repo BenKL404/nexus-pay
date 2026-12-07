@@ -23,7 +23,8 @@ public class NexusPayApplication {
         if (Arrays.stream(args).anyMatch(a -> MerchantAdminCommand.COMMANDES.stream().anyMatch(c -> a.startsWith("--" + c)))) {
             // Commande d'administration : pas de serveur web ni de tâche de fond, puis on s'arrête.
             application.setWebApplicationType(WebApplicationType.NONE);
-            application.setDefaultProperties(Map.of("nexuspay.outbox.scheduling-enabled", "false"));
+            application.setDefaultProperties(Map.of("nexuspay.outbox.scheduling-enabled", "false",
+                    "nexuspay.reconciliation.scheduling-enabled", "false"));
             System.exit(SpringApplication.exit(application.run(args)));
         }
         application.run(args);
