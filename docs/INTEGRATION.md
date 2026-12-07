@@ -735,7 +735,8 @@ Demandez un nouveau secret à l'équipe Nexus Pay, par exemple s'il a fuité ou 
 - Répondez par un statut **`2xx` en moins de 10 secondes**. Traitez la commande ensuite (file de tâches), pas pendant la requête.
 - **Ignorez les doublons** : une même notification peut arriver plusieurs fois, avec le même `id`. Si vous l'avez déjà traitée, répondez quand même `2xx`.
 - Toute autre réponse, ou aucune réponse en 10 secondes, déclenche une nouvelle tentative : **8 tentatives sur environ 21 minutes** (10 s, 20 s, 40 s… entre elles). Ensuite Nexus Pay abandonne ; le paiement, lui, reste valable et consultable par `GET`.
-- Les redirections (`3xx`) ne sont pas suivies : donnez l'URL définitive. En production, utilisez une URL **`https`**.
+- Les redirections (`3xx`) ne sont pas suivies : donnez l'URL définitive.
+- L'URL doit être en **`https`** et son nom d'hôte se résoudre en **adresses publiques** uniquement : une URL en `http`, ou vers une adresse privée, de boucle locale ou de lien local, est refusée à l'enregistrement. Le contrôle est refait avant chaque envoi : si votre nom d'hôte se résout un jour vers une telle adresse, ou ne se résout plus, la notification n'est pas envoyée et compte comme une tentative échouée.
 
 ### Exemple complet : Python
 
@@ -975,7 +976,7 @@ Exemples de messages de validation :
 - [ ] Le cas d'un paiement qui reste `PENDING` jusqu'à 30 minutes, puis expire en `FAILED`, est prévu dans l'interface.
 - [ ] Les notifications sont vérifiées : signature en temps constant, horodatage de moins de 5 minutes, corps lu en octets bruts.
 - [ ] Les notifications en double (même `id`) sont ignorées, avec une réponse `2xx`.
-- [ ] L'URL de notification répond en moins de 10 secondes et en `https`.
+- [ ] L'URL de notification répond en moins de 10 secondes, en `https`, sur une adresse publique.
 - [ ] L'API n'est appelée que depuis votre serveur.
 - [ ] La clé d'API est rangée dans un gestionnaire de secrets ou une variable d'environnement, absente du code source et de Git.
 - [ ] Une réponse `401` déclenche une alerte chez vous, pas une boucle de nouvelles tentatives.
@@ -988,10 +989,10 @@ Prérequis : Docker et Java 21.
 
 ```bash
 docker compose up -d postgres     # base de données
-NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true ./mvnw spring-boot:run   # API sur http://localhost:8080
+SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run   # API sur http://localhost:8080
 ```
 
-La variable `NEXUSPAY_WEBHOOKS_ALLOW_DEV_SECRETS=true` autorise les secrets de développement des opérateurs, publics : sans elle, l'application refuse de démarrer. Elle n'a sa place que sur votre poste.
+Le profil `dev` autorise les secrets de développement des opérateurs, publics (sans lui, l'application refuse de démarrer), et les URL de notification en `http` vers votre poste. Il n'a sa place que sur votre poste.
 
 Si le port 5432 est déjà pris sur votre machine : `NEXUSPAY_DB_PORT=5436 docker compose up -d postgres` (ou un autre port libre), puis lancez l'application avec en plus `DB_URL=jdbc:postgresql://localhost:5436/nexuspay`.
 
@@ -1001,6 +1002,8 @@ Créez ensuite un compte de test, qui vous donne une clé d'API :
 ./mvnw -q package -DskipTests
 java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique de test"
 ```
+
+Pour recevoir les notifications sur l'un des récepteurs d'exemple du [§ 8](#8-recevoir-les-notifications), ajoutez son URL et le profil `dev` : `SPRING_PROFILES_ACTIVE=dev java -jar target/nexus-pay-0.1.0-SNAPSHOT.jar --creer-marchand="Ma boutique de test" --url-notification=http://127.0.0.1:8090/notifications`.
 
 ```
 Marchand créé : Ma boutique de test

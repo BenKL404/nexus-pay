@@ -1,5 +1,6 @@
 package tg.nexuspay.notification;
 
+import tg.nexuspay.merchant.UrlNotificationPolicy;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -28,7 +29,10 @@ import tg.nexuspay.common.Hashing;
  * chantier 6 : {@code sendAsync(...).get(deadline)} puis {@code cancel(true)}.
  * <p>
  * <b>Redirections non suivies</b> : une notification signée ne doit pas partir vers une autre adresse que
- * celle enregistrée.
+ * celle enregistrée. C'est aussi ce qui empêche une redirection de contourner {@link UrlNotificationPolicy}.
+ * <p>
+ * <b>Destination vérifiée avant chaque envoi</b> ({@link UrlNotificationPolicy#verifierAvantEnvoi}) : https et
+ * adresses publiques seulement, sinon échec sans aucune connexion.
  */
 @Component
 public class NotificationSender {
@@ -43,8 +47,10 @@ public class NotificationSender {
     private final HttpClient client;
     private final NotificationProperties properties;
     private final Clock clock;
+    private final UrlNotificationPolicy urls;
 
-    public NotificationSender(NotificationProperties properties, Clock clock) {
+    public NotificationSender(NotificationProperties properties, Clock clock, UrlNotificationPolicy urls) {
+        this.urls = urls;
         this.properties = properties;
         this.clock = clock;
         this.client = HttpClient.newBuilder()
@@ -69,6 +75,11 @@ public class NotificationSender {
     }
 
     public void envoyer(MerchantNotification notification, String url, java.util.List<String> secrets) {
+        try {
+            urls.verifierAvantEnvoi(url);
+        } catch (UrlNotificationPolicy.UrlRefusee e) {
+            throw new EchecEnvoi("destination refusée : " + e.getMessage(), null);
+        }
         long horodatage = clock.instant().getEpochSecond();
         HttpRequest requete = HttpRequest.newBuilder(URI.create(url))
                 .header("Content-Type", "application/json")
