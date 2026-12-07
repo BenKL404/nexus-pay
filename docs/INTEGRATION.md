@@ -66,7 +66,7 @@ Ces limites conditionnent la façon d'intégrer. Elles sont prévues dans la feu
 | Limite | Conséquence pour vous |
 |---|---|
 | **URL de notification non modifiable par l'API** | Pour la changer, demandez-le à l'équipe Nexus Pay ([§ 8](#8-recevoir-les-notifications)). |
-| **Pas d'annulation ni de remboursement** | Un paiement créé ne peut pas être annulé par l'API. |
+| **Pas de remboursement** | Un paiement `SUCCESS` ne peut pas être remboursé par l'API. Seul un paiement encore `PENDING` peut être annulé ([§ 7](#annuler-un-paiement-en-attente)). |
 | **Clé d'API renouvelable seulement sur demande** | La clé ne se change pas par l'API : demandez-en une nouvelle à l'équipe Nexus Pay ([§ 4](#4-sauthentifier)). |
 
 ---
@@ -98,7 +98,7 @@ Proposez à votre client de choisir son opérateur, ou déduisez-le du préfixe 
 |---|---|---|
 | `PENDING` | Paiement en cours : pas encore transmis à l'opérateur, ou en attente de la validation du client | Oui |
 | `SUCCESS` | Le client a validé, le paiement est réussi | **Non, définitif** |
-| `FAILED` | Le client a refusé, l'opérateur a refusé, l'opérateur est resté injoignable, ou **le client n'a pas validé dans les 30 minutes** (expiration, voir ci-dessous) | **Non, définitif** |
+| `FAILED` | Le client a refusé, l'opérateur a refusé, l'opérateur est resté injoignable, **le client n'a pas validé dans les 30 minutes** (expiration, voir ci-dessous), ou **vous avez annulé le paiement** ([§ 7](#annuler-un-paiement-en-attente)) | **Non, définitif** |
 
 Un paiement passe toujours de `PENDING` à `SUCCESS` ou à `FAILED`, une seule fois. Un statut final ne change plus jamais.
 
@@ -117,7 +117,8 @@ Un paiement transmis à l'opérateur que le client n'a **pas validé dans les 30
   "status": "FAILED",
   "createdAt": "2026-12-06T20:21:24.731051Z",
   "updatedAt": "2026-12-06T20:21:45.069339Z",
-  "expiredAt": "2026-12-06T20:21:45.069339Z"
+  "expiredAt": "2026-12-06T20:21:45.069339Z",
+  "cancelledAt": null
 }
 ```
 
@@ -244,7 +245,8 @@ Content-Type: application/json
   "status": "PENDING",
   "createdAt": "2026-12-02T09:38:25.932327124Z",
   "updatedAt": "2026-12-02T09:38:25.932327124Z",
-  "expiredAt": null
+  "expiredAt": null,
+  "cancelledAt": null
 }
 ```
 
@@ -258,6 +260,7 @@ Content-Type: application/json
 | `status` | Toujours `PENDING` à la création. |
 | `createdAt`, `updatedAt` | Date de création et de dernière modification. |
 | `expiredAt` | Date d'expiration si le paiement a expiré ([§ 3](#expiration)), sinon `null`. |
+| `cancelledAt` | Date d'annulation si vous avez annulé le paiement ([§ 7](#annuler-un-paiement-en-attente)), sinon `null`. |
 
 Un `201` signifie que le paiement est **enregistré**, pas qu'il est réussi : le client n'a encore rien validé.
 
@@ -352,7 +355,8 @@ La réponse a le même format qu'à la création. Elle évolue ainsi :
   "status": "PENDING",
   "createdAt": "2026-12-02T09:38:25.932327Z",
   "updatedAt": "2026-12-02T09:38:26.339434Z",
-  "expiredAt": null
+  "expiredAt": null,
+  "cancelledAt": null
 }
 ```
 
@@ -429,7 +433,8 @@ La réponse est **toujours une liste**, au même format que `GET /api/v1/payment
     "status": "PENDING",
     "createdAt": "2026-12-06T20:38:37.341693Z",
     "updatedAt": "2026-12-06T20:38:37.764277Z",
-    "expiredAt": null
+    "expiredAt": null,
+    "cancelledAt": null
   },
   {
     "id": "85495537-8138-44f7-879c-66b76c088e7f",
@@ -441,7 +446,8 @@ La réponse est **toujours une liste**, au même format que `GET /api/v1/payment
     "status": "PENDING",
     "createdAt": "2026-12-06T20:38:35.769808Z",
     "updatedAt": "2026-12-06T20:38:36.698681Z",
-    "expiredAt": null
+    "expiredAt": null,
+    "cancelledAt": null
   }
 ]
 ```
@@ -464,6 +470,51 @@ Paramètre absent :
   "code": "MISSING_PARAMETER"
 }
 ```
+
+### Annuler un paiement en attente
+
+```
+POST /api/v1/payments/{id}/cancel
+```
+
+Sans corps ni en-tête `Idempotency-Key`. Un paiement encore `PENDING` passe en `FAILED`, avec la date d'annulation dans `cancelledAt` ; vous recevez la notification `payment.failed` comme pour tout échec. Exemple, réponse `200` :
+
+```bash
+curl -X POST http://localhost:8080/api/v1/payments/09c5433f-edf9-440c-9725-7c5f677da964/cancel \
+  -H "Authorization: Bearer $NEXUSPAY_API_KEY"
+```
+
+```json
+{
+  "id": "09c5433f-edf9-440c-9725-7c5f677da964",
+  "amount": 5000,
+  "currency": "XOF",
+  "provider": "TMONEY",
+  "merchantReference": "CMD-1042",
+  "providerReference": "TM-ba47da1e-bcf2-444b-99a9-3cefb652a649",
+  "status": "FAILED",
+  "createdAt": "2026-12-07T14:30:52.084176Z",
+  "updatedAt": "2026-12-07T14:30:55.130823800Z",
+  "expiredAt": null,
+  "cancelledAt": "2026-12-07T14:30:55.130823800Z"
+}
+```
+
+- **Sans risque à rejouer** : annuler un paiement déjà annulé renvoie `200` et le même paiement, sans rien modifier.
+- **Paiement déjà terminé** (`SUCCESS`, ou `FAILED` pour une autre raison) : `409`, code `INVALID_TRANSITION`. Son statut ne change pas.
+
+```json
+{
+  "type": "about:blank",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "Le paiement est déjà SUCCESS et ne peut plus changer.",
+  "instance": "/api/v1/payments/4dad84ac-f4d8-4618-a5cb-1da9f08c29cd/cancel",
+  "code": "INVALID_TRANSITION"
+}
+```
+
+**Ce que l'annulation ne fait pas** : les opérateurs ne permettent pas de retirer une demande déjà affichée sur le téléphone du client (`providerReference` renseignée). Nexus Pay cesse d'attendre, mais le client peut encore la valider. Dans ce cas, le paiement **reste `FAILED`**, et l'équipe Nexus Pay est alertée et rembourse le client (trace `LATE_SUCCESS_AFTER_CANCELLATION` dans l'historique, [§ 9](#9-consulter-lhistorique-dun-paiement)). Annulé avant d'avoir été transmis (`providerReference` nulle), un paiement n'atteint jamais le client.
 
 ---
 
@@ -505,7 +556,8 @@ X-NexusPay-Signature: v1=4d5bcfbfd1beb0375a290b43f2fd67fd18f74bb34cd68954fc590ae
     "status": "SUCCESS",
     "createdAt": "2026-12-06T20:21:24.683898Z",
     "updatedAt": "2026-12-06T20:21:26.796051823Z",
-    "expiredAt": null
+    "expiredAt": null,
+    "cancelledAt": null
   }
 }
 ```
@@ -689,7 +741,9 @@ Renvoie les étapes du paiement, de la plus ancienne à la plus récente. Utile 
 | `PAYMENT_SUCCESS` | Paiement réussi |
 | `PAYMENT_FAILED` | Paiement échoué (refus, ou opérateur injoignable après 5 tentatives) |
 | `PAYMENT_EXPIRED` | Paiement passé en `FAILED` faute de validation par le client dans le délai |
+| `PAYMENT_CANCELLED` | Paiement annulé par vous, passé en `FAILED` |
 | `LATE_SUCCESS_AFTER_EXPIRY` | L'opérateur a confirmé le paiement après son expiration ; il reste `FAILED`, l'équipe Nexus Pay rembourse le client |
+| `LATE_SUCCESS_AFTER_CANCELLATION` | L'opérateur a confirmé le paiement après votre annulation ; il reste `FAILED`, l'équipe Nexus Pay rembourse le client |
 | `MERCHANT_NOTIFIED` | Notification de l'issue délivrée à votre URL |
 | `MERCHANT_NOTIFICATION_FAILED` | Notification abandonnée après 8 tentatives ; le paiement reste valable |
 | `WEBHOOK_CONFLICT` | L'opérateur a envoyé une notification contradictoire, ignorée : le statut affiché reste valable |
@@ -723,7 +777,8 @@ Toutes les erreurs suivent le format standard [RFC 9457](https://www.rfc-editor.
 | `MISSING_HEADER` | 400 | En-tête `Idempotency-Key` absent | Ajouter l'en-tête |
 | `MISSING_PARAMETER` | 400 | Paramètre `merchantReference` absent de la recherche | Ajouter le paramètre |
 | `NOT_FOUND` | 404 | Paiement inexistant, ou d'un autre marchand | Vérifier l'identifiant et la clé d'API utilisée |
-| `CONCURRENT_REQUEST` | 409 | Une requête avec la même clé est en cours | **Réessayer avec la même clé** après une courte attente (1 s) |
+| `CONCURRENT_REQUEST` | 409 | Une requête avec la même clé est en cours ; ou, sur une annulation, le paiement change de statut au même instant | **Réessayer avec la même clé** après une courte attente (1 s) ; pour une annulation, relire le paiement puis réessayer s'il est encore `PENDING` |
+| `INVALID_TRANSITION` | 409 | Annulation d'un paiement déjà `SUCCESS` ou `FAILED` (sans avoir été annulé) | Relire le paiement : son statut est définitif. **Ne pas réessayer.** |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Même clé, corps différent | Erreur de votre côté : une clé a été réutilisée pour un autre paiement |
 | `PROVIDER_UNAVAILABLE` | 422 | Opérateur non configuré sur ce serveur | Contacter l'équipe Nexus Pay |
 | — | 5xx | Erreur du serveur | **Réessayer avec la même clé**, en espaçant les tentatives |
@@ -756,7 +811,7 @@ Exemples de messages de validation :
 
 **Vérifiez le montant** du paiement `SUCCESS` avant de livrer : comparez `amount` à celui de la commande.
 
-**Prévoyez le cas `PENDING` prolongé** dans votre interface : un client peut ignorer la demande sur son téléphone, et le paiement n'expire qu'au bout de 30 minutes. Si vous lui proposez de relancer un **nouveau** paiement (nouvelle clé) avant cette échéance, continuez de suivre l'ancien : les deux pourraient aboutir. Si cela arrive, vous devrez rembourser l'un d'eux par vos propres moyens (l'API ne le permet pas encore). Attendre l'expiration de l'ancien avant d'en proposer un nouveau évite ce cas.
+**Prévoyez le cas `PENDING` prolongé** dans votre interface : un client peut ignorer la demande sur son téléphone, et le paiement n'expire qu'au bout de 30 minutes. Si vous lui proposez de relancer un **nouveau** paiement (nouvelle clé) avant cette échéance, **annulez d'abord l'ancien** ([§ 7](#annuler-un-paiement-en-attente)) : sans cela, les deux pourraient aboutir, et l'API ne sait pas encore rembourser. Si le client valide malgré tout l'ancienne demande déjà affichée sur son téléphone, ce paiement reste `FAILED` et l'équipe Nexus Pay rembourse le client.
 
 **Gardez votre propre trace** : `id`, `Idempotency-Key`, `merchantReference` et statut final. Elle servira au rapprochement comptable.
 

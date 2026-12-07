@@ -166,6 +166,29 @@ Tests : [ExpirationTest](src/test/java/tg/nexuspay/ExpirationTest.java) (et sa v
 courses sont **forcées** par `CountDownLatch` (une transaction suspendue pendant que l'autre valide) : une
 course libre ne prouvait rien, l'expirateur traitant d'abord les paiements plus anciens des autres tests.
 
+### Annulation par le marchand
+
+`POST /api/v1/payments/{id}/cancel` → `PaymentService.annuler` : un `PENDING` passe en `FAILED` par
+`Payment.cancel` (comme `expire` : pas de nouveau statut, `cancelledAt` renseigné, migration `V13`), audit
+`PAYMENT_CANCELLED`, métrique d'origine `annulation`, notification. Idempotente (déjà annulé : 200, rien
+réécrit) ; autre statut final : 409 `INVALID_TRANSITION` ; 404 pour le paiement d'un autre marchand. Pas
+d'`Idempotency-Key`.
+
+**L'opérateur ne doit jamais être appelé pour un paiement annulé.** Trois gardes, chacune vérifiée par un
+sabotage dans [AnnulationTest](src/test/java/tg/nexuspay/AnnulationTest.java) :
+- `OutboxTaskRepository.annulerEnAttente` ferme la tâche `PENDING` dans la transaction d'annulation (pas une
+  tâche `IN_PROGRESS` : son jeton appartient au worker) ;
+- à la réclamation, `OutboxDispatcher.process` relit le paiement : déjà final → tâche abandonnée sans appel,
+  `Outcome.Cancelled` ;
+- `onFailure` d'un paiement annulé pendant l'appel : tâche abandonnée, **aucune reprise**, pas de second
+  passage en `FAILED`. `onSuccess` garde la référence (pour reconnaître un SUCCESS tardif).
+
+Aucun opérateur ne retire une demande déjà sur le téléphone du client : un SUCCESS après annulation passe par
+`LateSuccessRecorder` (action `LATE_SUCCESS_AFTER_CANCELLATION`, même compteur), via
+`Payment.termineSansOperateur()`. Course avec un webhook ou l'expiration : verrou optimiste, 409
+`CONCURRENT_REQUEST`. Limite connue : si `onSuccess` perd cette course, la référence n'est pas enregistrée et un
+SUCCESS tardif finira en webhook orphelin (archivé, à investiguer).
+
 ### Rapprochement avec les relevés des opérateurs (issue #7, en préparation)
 
 Package `reconciliation/`, migration `V12`. **Aucune source de relevés n'existe en production** : le format des
@@ -199,8 +222,9 @@ sans `DELETE`, sans relevé de J+1, sans rattrapage de la violation de clé.
 
 Quand un paiement devient `SUCCESS` ou `FAILED`, `NotificationService.paiementTermine` écrit une
 `MerchantNotification` (migration `V6`) **dans la même transaction** (`Propagation.MANDATORY`, comme l'audit).
-Il est appelé aux **trois** endroits où un paiement devient final : `WebhookService.handle`,
-`WebhookService.reconcilier` et l'abandon dans `OutboxDispatcher.onFailure`. Un nouveau chemin vers un statut
+Il est appelé aux **cinq** endroits où un paiement devient final : `WebhookService.handle`,
+`WebhookService.reconcilier`, l'abandon dans `OutboxDispatcher.onFailure`, `ExpirationService` et
+`PaymentService.annuler`. Un nouveau chemin vers un statut
 final doit l'appeler aussi, juste après `PaymentMetrics.termine`. Rien n'est créé sans marchand ni URL.
 
 `NotificationDispatcher` (dernière étape de `OutboxScheduling.run`) suit **exactement** le modèle de
@@ -399,6 +423,12 @@ sur un PostgreSQL 16 Testcontainers par **héritage** (`class XxxPostgresTest ex
 Chacune implémente `SurPostgres`, qui vérifie que la base est bien PostgreSQL 16 — sans ce garde-fou, un
 `@ServiceConnection` ignoré laisserait H2 prendre le relais en silence. Pour qu'un nouveau test
 sensible aux verrous ou aux contraintes soit aussi joué sur PostgreSQL, ajouter une sous-classe ici.
+
+Le conteneur **n'est jamais arrêté avant la fin de la JVM** (`PostgresConteneur.ConteneurPartage.stop()` est
+vide, Ryuk le supprime ensuite). Avant, la fermeture d'un contexte (`@DirtiesContext` de `NotificationTest`)
+l'arrêtait et le suivant le redémarrait sur un autre port, alors qu'un contexte mis en cache, partagé par deux
+classes de configuration identique (`AnnulationPostgresTest`, `WebhookAnticipePostgresTest`), visait encore
+l'ancien : « Connection refused ». Ne pas « nettoyer » ce `stop()`.
 
 Ces tests sont **ignorés** (pas en échec) sans Docker. Piège rencontré : Spring Boot 3.5.7 fournit
 Testcontainers 1.21.3, refusé par Docker Engine 29 (« client version 1.32 is too old »). Tous les tests

@@ -26,10 +26,15 @@ public class PaymentService {
     private final OutboxTaskRepository outbox;
     private final AuditService audit;
     private final Clock clock;
+    private final PaymentMetrics metriques;
+    private final tg.nexuspay.notification.NotificationService notifications;
 
     public PaymentService(PaymentRepository payments, IdempotencyRecordRepository idempotencyRecords,
                           ProviderRegistry providers, OutboxTaskRepository outbox, AuditService audit,
-                          Clock clock) {
+                          Clock clock, PaymentMetrics metriques,
+                          tg.nexuspay.notification.NotificationService notifications) {
+        this.metriques = metriques;
+        this.notifications = notifications;
         this.payments = payments;
         this.idempotencyRecords = idempotencyRecords;
         this.providers = providers;
@@ -109,6 +114,37 @@ public class PaymentService {
     public java.util.List<Payment> findByMerchantReference(UUID merchantId, String merchantReference) {
         return payments.findByMerchantIdAndMerchantReferenceOrderByCreatedAtDesc(
                 merchantId, merchantReference, org.springframework.data.domain.Limit.of(RECHERCHE_MAX));
+    }
+
+    /**
+     * Annulation par le marchand d'un paiement encore {@code PENDING} : FAILED avec {@code cancelledAt}, notification
+     * {@code payment.failed}, audit {@code PAYMENT_CANCELLED}.
+     * <ul>
+     *   <li><b>Idempotente</b> : annuler un paiement déjà annulé le renvoie tel quel, sans rien réécrire.</li>
+     *   <li>Paiement déjà final pour une autre raison : 409 {@code INVALID_TRANSITION}.</li>
+     *   <li>Paiement encore dans l'outbox : sa tâche en attente est close, l'opérateur ne sera pas appelé. Si
+     *       l'appel est <em>en cours</em>, {@code OutboxDispatcher} voit l'annulation en concluant : la référence
+     *       éventuelle est enregistrée (pour reconnaître un SUCCESS tardif), aucune reprise n'est programmée.</li>
+     *   <li>Course avec un webhook ou l'expiration : le verrou optimiste fait échouer l'une des deux transactions
+     *       (409 {@code CONCURRENT_REQUEST} pour le marchand, qui relit le paiement).</li>
+     * </ul>
+     * Aucun opérateur ne sait retirer une demande déjà envoyée au téléphone du client : une validation après
+     * annulation est tracée par {@code LateSuccessRecorder} pour remboursement.
+     */
+    @Transactional
+    public Payment annuler(UUID merchantId, UUID id) {
+        Payment p = getForMerchant(merchantId, id);
+        if (p.getCancelledAt() != null) {
+            return p;
+        }
+        p.cancel(clock);
+        boolean dansOutbox = outbox.annulerEnAttente(id, clock.instant()) == 1;
+        audit.record("PAYMENT_CANCELLED", id, p.getProviderReference() == null
+                ? (dansOutbox ? "annulé par le marchand avant l'appel opérateur" : "annulé par le marchand pendant l'appel opérateur")
+                : "annulé par le marchand ; demande déjà transmise à " + p.getProvider() + ", une validation tardive sera tracée");
+        metriques.termine(p.getProvider(), PaymentStatus.FAILED, PaymentMetrics.Origine.ANNULATION);
+        notifications.paiementTermine(p);
+        return p;
     }
 
     @Transactional(readOnly = true)

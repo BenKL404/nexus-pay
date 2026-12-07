@@ -79,6 +79,12 @@ public class OutboxDispatcher {
         }
 
         /**
+         * Le paiement est devenu final sans nous (annulation par le marchand) : tâche close, aucune reprise.
+         */
+        record Cancelled(UUID paymentId, int attempt) implements Outcome {
+        }
+
+        /**
          * Erreur inattendue (base indisponible…). La tâche reste {@code IN_PROGRESS} ; elle sera
          * reprise à l'expiration du bail. Aucun traitement spécial n'est nécessaire : c'est le bail.
          */
@@ -86,7 +92,7 @@ public class OutboxDispatcher {
         }
     }
 
-    private record Claim(int attempt, Payment payment) {
+    private record Claim(int attempt, Payment payment, boolean dejaTermine) {
     }
 
     private final OutboxTaskRepository tasks;
@@ -174,6 +180,7 @@ public class OutboxDispatcher {
             case Outcome.NotClaimed n -> "not_claimed";
             case Outcome.Superseded s -> "superseded";
             case Outcome.Crashed c -> "crashed";
+            case Outcome.Cancelled c -> "cancelled";
         };
     }
 
@@ -197,10 +204,20 @@ public class OutboxDispatcher {
                     return null;
                 }
                 int attempt = tasks.findById(id).orElseThrow().getAttempts();
-                return new Claim(attempt, payments.findById(id).orElseThrow());
+                Payment payment = payments.findById(id).orElseThrow();
+                if (payment.getStatus().isFinal()) {
+                    // Annulé entre deux tentatives (la tâche était IN_PROGRESS au moment de l'annulation, puis
+                    // reprise) : surtout ne pas appeler l'opérateur.
+                    tasks.abandon(id, attempt, "paiement déjà " + payment.getStatus() + " : appel opérateur évité", now);
+                    return new Claim(attempt, payment, true);
+                }
+                return new Claim(attempt, payment, false);
             });
             if (claim == null) {
                 return new Outcome.NotClaimed(id);
+            }
+            if (claim.dejaTermine()) {
+                return new Outcome.Cancelled(id, claim.attempt());
             }
 
             // 2. Appel réseau, HORS de toute transaction. Chronométré : c'est la latence de l'opérateur.
@@ -242,6 +259,12 @@ public class OutboxDispatcher {
         Payment payment = payments.findById(id).orElseThrow();
         payment.attachProviderReference(reference, clock);
         audit.record("PROVIDER_INITIATED", id, "reference=" + reference + " tentative=" + attempt);
+        if (payment.getCancelledAt() != null) {
+            // Annulé pendant l'appel : la demande est sur le téléphone du client. La référence est gardée pour
+            // reconnaître un SUCCESS tardif (LateSuccessRecorder).
+            log.warn("Paiement {} annulé pendant son initiation : demande transmise à {} quand même ({})", id,
+                    payment.getProvider(), reference);
+        }
         return new Outcome.Initiated(id, attempt, reference);
     }
 
@@ -251,6 +274,16 @@ public class OutboxDispatcher {
 
         // Un refus explicite de l'opérateur ne changera pas à la reprise : on abandonne tout de suite.
         boolean refus = cause instanceof ProviderException.Rejected;
+        Payment annule = payments.findById(id).filter(p -> p.getStatus().isFinal()).orElse(null);
+        if (annule != null) {
+            // Annulé pendant l'appel : ni reprise, ni second passage en FAILED (déjà fait par l'annulation).
+            if (tasks.abandon(id, attempt, error, now) == 0) {
+                return new Outcome.Superseded(id, attempt);
+            }
+            audit.record("PROVIDER_INITIATION_FAILED", id, tronquer("tentative=" + attempt + " sans reprise, paiement déjà "
+                    + annule.getStatus() + " : " + error));
+            return new Outcome.Cancelled(id, attempt);
+        }
         if (refus || attempt >= properties.maxAttempts()) {
             if (tasks.abandon(id, attempt, error, now) == 0) {
                 return new Outcome.Superseded(id, attempt);

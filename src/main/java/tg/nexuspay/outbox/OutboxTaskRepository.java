@@ -99,4 +99,19 @@ public interface OutboxTaskRepository extends JpaRepository<OutboxTask, UUID> {
                and t.attempts = :attempt
             """)
     int abandon(UUID id, int attempt, String error, Instant now);
+
+    /**
+     * Paiement annulé par le marchand : ferme la tâche si elle attend encore. Une tâche {@code IN_PROGRESS} n'est
+     * pas touchée (le jeton {@code attempts} appartient au worker qui appelle l'opérateur) : c'est lui qui la conclut.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update OutboxTask t
+               set t.status = tg.nexuspay.outbox.OutboxStatus.FAILED,
+                   t.lastError = 'paiement annulé par le marchand',
+                   t.updatedAt = :now
+             where t.paymentId = :id
+               and t.status = tg.nexuspay.outbox.OutboxStatus.PENDING
+            """)
+    int annulerEnAttente(UUID id, Instant now);
 }
