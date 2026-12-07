@@ -515,7 +515,9 @@ d'exercice pour les faire passer : le rôle attendu est de relire, expliquer et 
 Le chantier 1 (horloge injectable) a été **implémenté par Claude** le 2026-12-01 sur demande
 explicite de l'utilisateur. Conséquence structurelle à connaître : aucune méthode de domaine
 n'appelle `Instant.now()`, toutes reçoivent une `Clock` en paramètre, fournie par le bean de
-[TimeConfiguration](src/main/java/tg/nexuspay/common/TimeConfiguration.java) (`Clock.systemUTC()`).
+[TimeConfiguration](src/main/java/tg/nexuspay/common/TimeConfiguration.java) (`Clock.systemUTC()` **tronquée à la
+microseconde**, précision de la base : sans cela, la réponse à une écriture et une relecture donnaient deux
+textes différents pour la même date ; vérifié par `PrecisionDatesTest` et sa variante PostgreSQL).
 Tout nouveau code horodatant doit suivre cette règle.
 
 Le chantier 2 (identité des entités) a été implémenté par Claude le 2026-12-01, également sur

@@ -125,9 +125,9 @@ Si, exceptionnellement, l'opérateur confirme un paiement *après* son expiratio
 
 ### Dates
 
-Les dates sont au format ISO 8601, en UTC (suffixe `Z`) : `2026-12-02T09:38:25.932327Z`.
+Les dates sont au format ISO 8601, en UTC (suffixe `Z`) : `2026-12-07T15:25:43.576426Z`.
 
-La précision des fractions de seconde varie d'une réponse à l'autre (9 chiffres juste après la création, 6 ensuite). Comparez les dates en les lisant comme des dates, jamais comme du texte.
+Les dates sont à la microseconde, et une même date s'écrit toujours de la même façon, dans la réponse à une création comme dans une consultation ultérieure. Le nombre de chiffres après la virgule peut toutefois varier (6, 3 ou aucun quand les derniers valent zéro) : comparez les dates en les lisant comme des dates, jamais comme du texte.
 
 ---
 
@@ -229,21 +229,21 @@ curl -X POST http://localhost:8080/api/v1/payments \
 
 ```
 HTTP/1.1 201
-Location: /api/v1/payments/a51ba466-6423-460f-b1cd-d1b39bdda3a1
+Location: /api/v1/payments/860988d6-c515-4f63-8b35-d1a9c2a359cd
 Content-Type: application/json
 ```
 
 ```json
 {
-  "id": "a51ba466-6423-460f-b1cd-d1b39bdda3a1",
+  "id": "860988d6-c515-4f63-8b35-d1a9c2a359cd",
   "amount": 5000,
   "currency": "XOF",
   "provider": "TMONEY",
   "merchantReference": "CMD-1042",
   "providerReference": null,
   "status": "PENDING",
-  "createdAt": "2026-12-02T09:38:25.932327124Z",
-  "updatedAt": "2026-12-02T09:38:25.932327124Z",
+  "createdAt": "2026-12-07T15:25:43.576426Z",
+  "updatedAt": "2026-12-07T15:25:43.576426Z",
   "expiredAt": null,
   "cancelledAt": null
 }
@@ -287,7 +287,7 @@ Idempotent-Replayed: true
 
 ```json
 {
-  "id": "a51ba466-6423-460f-b1cd-d1b39bdda3a1",
+  "id": "860988d6-c515-4f63-8b35-d1a9c2a359cd",
   "amount": 5000,
   "status": "PENDING",
   "...": "…"
@@ -345,15 +345,15 @@ La réponse a le même format qu'à la création. Elle évolue ainsi :
 
 ```json
 {
-  "id": "a51ba466-6423-460f-b1cd-d1b39bdda3a1",
+  "id": "860988d6-c515-4f63-8b35-d1a9c2a359cd",
   "amount": 5000,
   "currency": "XOF",
   "provider": "TMONEY",
   "merchantReference": "CMD-1042",
-  "providerReference": "TM-07b50d25-71f4-443c-ad5b-768af818e828",
+  "providerReference": "TM-5025b046-a3ea-4e01-af5d-418fd742bf70",
   "status": "PENDING",
-  "createdAt": "2026-12-02T09:38:25.932327Z",
-  "updatedAt": "2026-12-02T09:38:26.339434Z",
+  "createdAt": "2026-12-07T15:25:43.576426Z",
+  "updatedAt": "2026-12-07T15:25:44.399344Z",
   "expiredAt": null,
   "cancelledAt": null
 }
@@ -363,10 +363,10 @@ La réponse a le même format qu'à la création. Elle évolue ainsi :
 
 ```json
 {
-  "id": "a51ba466-6423-460f-b1cd-d1b39bdda3a1",
-  "providerReference": "TM-07b50d25-71f4-443c-ad5b-768af818e828",
+  "id": "860988d6-c515-4f63-8b35-d1a9c2a359cd",
+  "providerReference": "TM-5025b046-a3ea-4e01-af5d-418fd742bf70",
   "status": "SUCCESS",
-  "updatedAt": "2026-12-02T09:38:29.441149Z",
+  "updatedAt": "2026-12-07T15:25:45.174433Z",
   "...": "…"
 }
 ```
@@ -479,23 +479,23 @@ POST /api/v1/payments/{id}/cancel
 Sans corps ni en-tête `Idempotency-Key`. Un paiement encore `PENDING` passe en `FAILED`, avec la date d'annulation dans `cancelledAt` ; vous recevez la notification `payment.failed` comme pour tout échec. Exemple, réponse `200` :
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/payments/09c5433f-edf9-440c-9725-7c5f677da964/cancel \
+curl -X POST http://localhost:8080/api/v1/payments/703bad3e-a46e-46a9-a2bd-e8e4437e595f/cancel \
   -H "Authorization: Bearer $NEXUSPAY_API_KEY"
 ```
 
 ```json
 {
-  "id": "09c5433f-edf9-440c-9725-7c5f677da964",
+  "id": "703bad3e-a46e-46a9-a2bd-e8e4437e595f",
   "amount": 5000,
   "currency": "XOF",
   "provider": "TMONEY",
   "merchantReference": "CMD-1042",
-  "providerReference": "TM-ba47da1e-bcf2-444b-99a9-3cefb652a649",
+  "providerReference": "TM-4340ab76-ee4e-4270-83a5-8f5e3aacd663",
   "status": "FAILED",
-  "createdAt": "2026-12-07T14:30:52.084176Z",
-  "updatedAt": "2026-12-07T14:30:55.130823800Z",
+  "createdAt": "2026-12-07T15:25:45.212244Z",
+  "updatedAt": "2026-12-07T15:25:48.226711Z",
   "expiredAt": null,
-  "cancelledAt": "2026-12-07T14:30:55.130823800Z"
+  "cancelledAt": "2026-12-07T15:25:48.226711Z"
 }
 ```
 
@@ -532,7 +532,7 @@ Un paiement `SUCCESS` se rembourse **en tout ou en partie**, en une ou plusieurs
 Exemple, réponse `201 Created` :
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/payments/9e88b9b5-20bd-442d-9aaa-59334a7e0f14/refunds \
+curl -X POST http://localhost:8080/api/v1/payments/56a3b8ae-4e9a-4dd7-b721-86d1bf4a6f1d/refunds \
   -H "Authorization: Bearer $NEXUSPAY_API_KEY" \
   -H "Idempotency-Key: 6f0d0a52-2d1e-4a8b-9a33-0b7e6c9e1f10" \
   -H "Content-Type: application/json" \
@@ -541,20 +541,20 @@ curl -X POST http://localhost:8080/api/v1/payments/9e88b9b5-20bd-442d-9aaa-59334
 
 ```
 HTTP/1.1 201
-Location: /api/v1/payments/9e88b9b5-20bd-442d-9aaa-59334a7e0f14/refunds/85c615bd-69bc-4b46-ae82-f11b5ffdf04e
+Location: /api/v1/payments/56a3b8ae-4e9a-4dd7-b721-86d1bf4a6f1d/refunds/f0bb4c14-4b71-4fdf-878e-6af2841c156e
 ```
 
 ```json
 {
-  "id": "85c615bd-69bc-4b46-ae82-f11b5ffdf04e",
-  "paymentId": "9e88b9b5-20bd-442d-9aaa-59334a7e0f14",
+  "id": "f0bb4c14-4b71-4fdf-878e-6af2841c156e",
+  "paymentId": "56a3b8ae-4e9a-4dd7-b721-86d1bf4a6f1d",
   "amount": 2000,
   "currency": "XOF",
   "reason": "Article retourné",
   "providerReference": null,
   "status": "PENDING",
-  "createdAt": "2026-12-07T15:03:40.403411418Z",
-  "updatedAt": "2026-12-07T15:03:40.403411418Z",
+  "createdAt": "2026-12-07T15:25:51.312962Z",
+  "updatedAt": "2026-12-07T15:25:51.312962Z",
   "completedAt": null
 }
 ```
@@ -579,16 +579,16 @@ Le même remboursement, une seconde plus tard :
 ```json
 [
   {
-    "id": "85c615bd-69bc-4b46-ae82-f11b5ffdf04e",
-    "paymentId": "9e88b9b5-20bd-442d-9aaa-59334a7e0f14",
+    "id": "f0bb4c14-4b71-4fdf-878e-6af2841c156e",
+    "paymentId": "56a3b8ae-4e9a-4dd7-b721-86d1bf4a6f1d",
     "amount": 2000,
     "currency": "XOF",
     "reason": "Article retourné",
-    "providerReference": "TMR-98e9b75c-6690-4f74-b50a-46bc3ee39e5c",
+    "providerReference": "TMR-ec167a9d-74cc-47d4-9eec-c9823ed57119",
     "status": "SUCCESS",
-    "createdAt": "2026-12-07T15:03:40.403411Z",
-    "updatedAt": "2026-12-07T15:03:40.708803Z",
-    "completedAt": "2026-12-07T15:03:40.708803Z"
+    "createdAt": "2026-12-07T15:25:51.312962Z",
+    "updatedAt": "2026-12-07T15:25:51.577957Z",
+    "completedAt": "2026-12-07T15:25:51.577957Z"
   }
 ]
 ```
@@ -608,7 +608,7 @@ Refus possibles :
   "title": "Unprocessable Entity",
   "status": 422,
   "detail": "Montant demandé (4000) supérieur au montant encore remboursable (3000).",
-  "instance": "/api/v1/payments/9e88b9b5-20bd-442d-9aaa-59334a7e0f14/refunds",
+  "instance": "/api/v1/payments/56a3b8ae-4e9a-4dd7-b721-86d1bf4a6f1d/refunds",
   "code": "REFUND_AMOUNT_EXCEEDED"
 }
 ```
@@ -629,32 +629,32 @@ Une vraie notification, telle que reçue (capturée le 7 décembre 2026, signatu
 
 ```
 POST /notifications HTTP/1.1
-Content-Length: 456
+Content-Length: 450
 Host: 127.0.0.1:8092
 Content-Type: application/json
-Idempotency-Key: b1689e14-451d-4fa7-9f7d-bbeb848f8bc5
+Idempotency-Key: 0c1c7338-2e33-4cd3-8eb0-fe122ab923b8
 User-Agent: NexusPay-Notifications/1
-X-NexusPay-Event-Id: b1689e14-451d-4fa7-9f7d-bbeb848f8bc5
+X-NexusPay-Event-Id: 0c1c7338-2e33-4cd3-8eb0-fe122ab923b8
 X-NexusPay-Event-Type: payment.succeeded
-X-NexusPay-Signature: v1=38b268ff306ff15f51cade59968783720cf885ad5b08d45502faf6ab2e683356
-X-NexusPay-Timestamp: 1796656605
+X-NexusPay-Signature: v1=53ce2a138830b396527326fde3e5494f863099dbbd3f1686bb72ebe82aafa919
+X-NexusPay-Timestamp: 1796657145
 ```
 
 ```json
 {
-  "id": "b1689e14-451d-4fa7-9f7d-bbeb848f8bc5",
+  "id": "0c1c7338-2e33-4cd3-8eb0-fe122ab923b8",
   "type": "payment.succeeded",
-  "createdAt": "2026-12-07T15:16:44.293444687Z",
+  "createdAt": "2026-12-07T15:25:45.180428Z",
   "data": {
-    "id": "6bf679fa-95e7-4c60-b2ee-1d5e59601e19",
+    "id": "860988d6-c515-4f63-8b35-d1a9c2a359cd",
     "amount": 5000,
     "currency": "XOF",
     "provider": "TMONEY",
     "merchantReference": "CMD-1042",
-    "providerReference": "TM-34168621-5453-4afc-b9ba-cff757e53354",
+    "providerReference": "TM-5025b046-a3ea-4e01-af5d-418fd742bf70",
     "status": "SUCCESS",
-    "createdAt": "2026-12-07T15:16:41.196642Z",
-    "updatedAt": "2026-12-07T15:16:44.288053197Z",
+    "createdAt": "2026-12-07T15:25:43.576426Z",
+    "updatedAt": "2026-12-07T15:25:45.174433Z",
     "expiredAt": null,
     "cancelledAt": null
   }
@@ -665,33 +665,33 @@ Une notification de remboursement a la même forme ; `data` est le remboursement
 
 ```
 POST /notifications HTTP/1.1
-Content-Length: 490
+Content-Length: 487
 Host: 127.0.0.1:8092
 Content-Type: application/json
-Idempotency-Key: 2fd90be0-7b33-449f-b685-0de34ee3159e
+Idempotency-Key: 0de05b46-764b-4d2a-8853-213aabb78d56
 User-Agent: NexusPay-Notifications/1
-X-NexusPay-Event-Id: 2fd90be0-7b33-449f-b685-0de34ee3159e
+X-NexusPay-Event-Id: 0de05b46-764b-4d2a-8853-213aabb78d56
 X-NexusPay-Event-Type: refund.succeeded
-X-NexusPay-Signature: v1=9885a421b0e9c2201e0047ef3c61b1acfab7060013aef431a2519ae670cceadf
-X-NexusPay-Timestamp: 1796656608
+X-NexusPay-Signature: v1=be62469859236b37778abc0b398e0130dc49b11e8225eb2478344aee6f3fc71e
+X-NexusPay-Timestamp: 1796657151
 ```
 
 ```json
 {
-  "id": "2fd90be0-7b33-449f-b685-0de34ee3159e",
+  "id": "0de05b46-764b-4d2a-8853-213aabb78d56",
   "type": "refund.succeeded",
-  "createdAt": "2026-12-07T15:16:48.358163461Z",
+  "createdAt": "2026-12-07T15:25:51.588627Z",
   "data": {
-    "id": "c4cd8bca-afe8-441b-91b8-a68121956148",
-    "paymentId": "6bf679fa-95e7-4c60-b2ee-1d5e59601e19",
+    "id": "f0bb4c14-4b71-4fdf-878e-6af2841c156e",
+    "paymentId": "56a3b8ae-4e9a-4dd7-b721-86d1bf4a6f1d",
     "amount": 2000,
     "currency": "XOF",
     "reason": "Article retourné",
-    "providerReference": "TMR-e1f7239e-70de-4823-abd8-e86def2de4e3",
+    "providerReference": "TMR-ec167a9d-74cc-47d4-9eec-c9823ed57119",
     "status": "SUCCESS",
-    "createdAt": "2026-12-07T15:16:47.365412Z",
-    "updatedAt": "2026-12-07T15:16:48.348467Z",
-    "completedAt": "2026-12-07T15:16:48.348467Z"
+    "createdAt": "2026-12-07T15:25:51.312962Z",
+    "updatedAt": "2026-12-07T15:25:51.577957Z",
+    "completedAt": "2026-12-07T15:25:51.577957Z"
   }
 }
 ```
@@ -850,19 +850,24 @@ Renvoie les étapes du paiement, de la plus ancienne à la plus récente. Utile 
 ```json
 [
   {
-    "occurredAt": "2026-12-02T09:38:25.965106Z",
+    "occurredAt": "2026-12-07T15:25:43.604296Z",
     "action": "PAYMENT_CREATED",
-    "details": "provider=TMONEY amount=5000 XOF"
+    "details": "merchant=f0c0e320-67ab-4577-96f5-443ccf8fa45f provider=TMONEY amount=5000 XOF"
   },
   {
-    "occurredAt": "2026-12-02T09:38:26.339696Z",
+    "occurredAt": "2026-12-07T15:25:44.399503Z",
     "action": "PROVIDER_INITIATED",
-    "details": "reference=TM-07b50d25-71f4-443c-ad5b-768af818e828 tentative=1"
+    "details": "reference=TM-5025b046-a3ea-4e01-af5d-418fd742bf70 tentative=1"
   },
   {
-    "occurredAt": "2026-12-02T09:38:29.441305Z",
+    "occurredAt": "2026-12-07T15:25:45.174578Z",
     "action": "PAYMENT_SUCCESS",
     "details": "via webhook TMONEY"
+  },
+  {
+    "occurredAt": "2026-12-07T15:25:45.492456Z",
+    "action": "MERCHANT_NOTIFIED",
+    "details": "payment.succeeded evenement=0c1c7338-2e33-4cd3-8eb0-fe122ab923b8 tentative=1"
   }
 ]
 ```
@@ -1012,7 +1017,7 @@ export NEXUSPAY_API_KEY="np_…"     # la clé affichée
 En local, les opérateurs sont **simulés** : la demande est « transmise » immédiatement, mais aucun client ne la validera, et le paiement reste `PENDING` jusqu'à son expiration, 30 minutes plus tard. Pour simuler la validation du client, envoyez la notification que l'opérateur enverrait, signée avec le secret de développement :
 
 ```bash
-REF="TM-07b50d25-71f4-443c-ad5b-768af818e828"     # providerReference lue par GET
+REF="TM-5025b046-a3ea-4e01-af5d-418fd742bf70"     # providerReference lue par GET
 CORPS="{\"providerReference\": \"$REF\", \"status\": \"SUCCESS\"}"   # ou FAILED
 SIGNATURE=$(printf '%s' "$CORPS" | openssl dgst -sha256 -hmac dev-tmoney-secret -hex | awk '{print $NF}')
 
