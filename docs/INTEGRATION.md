@@ -625,38 +625,73 @@ Une notification est envoyée **une fois par paiement**, quand il devient `SUCCE
 
 ### Ce que vous recevez
 
-Une vraie notification, telle que reçue :
+Une vraie notification, telle que reçue (capturée le 7 décembre 2026, signature vérifiée avec le secret du compte) :
 
 ```
 POST /notifications HTTP/1.1
+Content-Length: 456
 Host: 127.0.0.1:8092
 Content-Type: application/json
-Content-Length: 437
+Idempotency-Key: b1689e14-451d-4fa7-9f7d-bbeb848f8bc5
 User-Agent: NexusPay-Notifications/1
-X-NexusPay-Event-Id: c4610ec2-75f1-4936-a76e-780ee7a3c5cc
+X-NexusPay-Event-Id: b1689e14-451d-4fa7-9f7d-bbeb848f8bc5
 X-NexusPay-Event-Type: payment.succeeded
-Idempotency-Key: c4610ec2-75f1-4936-a76e-780ee7a3c5cc
-X-NexusPay-Timestamp: 1796588486
-X-NexusPay-Signature: v1=4d5bcfbfd1beb0375a290b43f2fd67fd18f74bb34cd68954fc590ae55ccac87f
+X-NexusPay-Signature: v1=38b268ff306ff15f51cade59968783720cf885ad5b08d45502faf6ab2e683356
+X-NexusPay-Timestamp: 1796656605
 ```
 
 ```json
 {
-  "id": "c4610ec2-75f1-4936-a76e-780ee7a3c5cc",
+  "id": "b1689e14-451d-4fa7-9f7d-bbeb848f8bc5",
   "type": "payment.succeeded",
-  "createdAt": "2026-12-06T20:21:26.799251161Z",
+  "createdAt": "2026-12-07T15:16:44.293444687Z",
   "data": {
-    "id": "4bce61ce-8f5f-400b-9a47-05b8111175b9",
+    "id": "6bf679fa-95e7-4c60-b2ee-1d5e59601e19",
     "amount": 5000,
     "currency": "XOF",
     "provider": "TMONEY",
     "merchantReference": "CMD-1042",
-    "providerReference": "TM-88a8ecd7-a352-4ed1-9a6f-9fc4e8514135",
+    "providerReference": "TM-34168621-5453-4afc-b9ba-cff757e53354",
     "status": "SUCCESS",
-    "createdAt": "2026-12-06T20:21:24.683898Z",
-    "updatedAt": "2026-12-06T20:21:26.796051823Z",
+    "createdAt": "2026-12-07T15:16:41.196642Z",
+    "updatedAt": "2026-12-07T15:16:44.288053197Z",
     "expiredAt": null,
     "cancelledAt": null
+  }
+}
+```
+
+Une notification de remboursement a la même forme ; `data` est le remboursement :
+
+```
+POST /notifications HTTP/1.1
+Content-Length: 490
+Host: 127.0.0.1:8092
+Content-Type: application/json
+Idempotency-Key: 2fd90be0-7b33-449f-b685-0de34ee3159e
+User-Agent: NexusPay-Notifications/1
+X-NexusPay-Event-Id: 2fd90be0-7b33-449f-b685-0de34ee3159e
+X-NexusPay-Event-Type: refund.succeeded
+X-NexusPay-Signature: v1=9885a421b0e9c2201e0047ef3c61b1acfab7060013aef431a2519ae670cceadf
+X-NexusPay-Timestamp: 1796656608
+```
+
+```json
+{
+  "id": "2fd90be0-7b33-449f-b685-0de34ee3159e",
+  "type": "refund.succeeded",
+  "createdAt": "2026-12-07T15:16:48.358163461Z",
+  "data": {
+    "id": "c4cd8bca-afe8-441b-91b8-a68121956148",
+    "paymentId": "6bf679fa-95e7-4c60-b2ee-1d5e59601e19",
+    "amount": 2000,
+    "currency": "XOF",
+    "reason": "Article retourné",
+    "providerReference": "TMR-e1f7239e-70de-4823-abd8-e86def2de4e3",
+    "status": "SUCCESS",
+    "createdAt": "2026-12-07T15:16:47.365412Z",
+    "updatedAt": "2026-12-07T15:16:48.348467Z",
+    "completedAt": "2026-12-07T15:16:48.348467Z"
   }
 }
 ```
